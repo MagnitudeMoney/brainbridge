@@ -127,6 +127,7 @@ import contextlib
 import datetime as dt
 import fcntl
 import json
+import math
 import os
 import platform
 import re
@@ -151,6 +152,21 @@ REMOTE, BRANCH = "origin", "main"
 # who runs a team of agents. None (the default): nobody but each owner can.
 ROOT = (os.environ.get("BRAINBRIDGE_ROOT") or "").strip().lstrip("@") or None
 KINDS = ("decision", "preference", "fact", "person", "thread", "lesson")
+REASON = re.compile(r"\bwhy\s*:", re.I)
+
+
+def require_reason(kind: str, text: str) -> None:
+    """No decision is recorded without its reason: a later session can read what
+    was chosen but not what it was weighed against, so it cannot tell when the
+    choice stops holding. The reason may be thin. "Why: intuition, to be
+    validated against data" counts; a missing one does not. Only a decision is
+    checked; the text must carry a "Why:" line."""
+    if kind == "decision" and not REASON.search(text):
+        raise BridgeError("refused: a decision needs its reason. Add a Why: line (CLI: --why), in the decider's "
+                          "words, and what was turned down. If it is a hunch, say so: "
+                          "\"Why: intuition, to be validated against data\"")
+
+
 MEMTYPE = {"decision": "project", "fact": "project", "thread": "project",
            "preference": "feedback", "lesson": "feedback", "person": "user"}
 REVIEW_DAYS = {"thread": 7, "fact": 45}
@@ -294,8 +310,7 @@ def telemetry_show() -> str:
 # THE REPORT (after opt-in). What opting in to TallyTelemetry gives a person back:
 # their own agents' decision-making as a funnel, read from the local log alone,
 # so nothing new is collected or sent to make it. Eight tiles in two columns,
-# like MagnitudeApp's Path board, read in funnel order (Erik, 2026-11-11: "think
-# customer funnel"). Design: IntentInfra docs/brainbridge-make-it-so-report.md.
+# read in funnel order, like a customer funnel.
 # A tile whose events don't exist yet shows a dash and says so, never a guess.
 REPORT_TILES = (
     # (verb, qualifier, what counts it)
@@ -308,7 +323,7 @@ REPORT_TILES = (
     ("I KEEP", "LONG-TERM", lambda e: e["event"] == "saved" and e.get("kind") in LONG_KINDS),
     ("I SHARE", "MINDMELDS", lambda e: e["event"] in ("mindmeld", "transport")),
 )
-REPORT_HEADING = "Make it so."
+REPORT_HEADING = "Said and done."
 
 
 def telemetry_report(days: int | None = None) -> dict:
@@ -622,6 +637,69 @@ def stamp() -> str:
     return now().isoformat(timespec="seconds")
 
 
+# ── Bound entries: words a binding holds, which no agent may rewrite ─────────
+# A binding is a tool outside BrainBridge (a pre-commit gate, a review step) that
+# holds a draft to entries named by id, following a superseded entry to its
+# successor. Then any agent able to supersede an entry could rewrite what the
+# binding holds. So an entry a binding names, or any successor of it, cannot be
+# superseded, retired, edited in place or amended (beyond its review and term
+# dates). New words go in as a NEW entry; adding it to the binding is the owner's
+# call. A binding registers by dropping a JSON file ({"owner": ..., "entries":
+# [ids]}) in BOUND_DIR, usually a symlink to the file its own repo keeps.
+BOUND_DIR = Path(os.environ.get("BRAINBRIDGE_BOUND_DIR") or Path.home() / ".config" / "brainbridge" / "bound")
+BOUND_OVERRIDE = "BRAINBRIDGE_BOUND_OVERRIDE"      # the owner's, set in their own shell; never an agent's
+HARMLESS_AMEND = {"term", "consolidated", "review_by", "confirmed", "confirmed_by"}
+
+
+def bound_ids(owner: str, records: list[dict]) -> set[str]:
+    """Every id a binding holds in this brain: the named entries and each successor.
+    An unreadable binding file is refused, not skipped: a guard that quietly
+    switches off is worse than none."""
+    if not BOUND_DIR.is_dir():
+        return set()
+    nxt = {r["supersedes"]: r["id"] for r in records if r.get("supersedes")}
+    held: set[str] = set()
+    for f in sorted(BOUND_DIR.glob("*.json")):
+        try:
+            cfg = json.loads(f.read_text())
+        except (OSError, ValueError) as err:
+            raise BridgeError(f"binding {f} is unreadable ({err.__class__.__name__}), so no brain can tell "
+                              "whether it is bound; fix or remove it before superseding, retiring or amending")
+        if cfg.get("owner") != owner:
+            continue
+        for short in cfg.get("entries", []):
+            short = str(short)
+            hits = [r["id"] for r in records if r["id"].startswith(short)
+                    and not (r.get("amends") or r.get("retires"))] if re.fullmatch(r"[0-9a-f]{6,32}", short) else []
+            if len(hits) != 1:
+                raise BridgeError(f"binding {f} names {short!r}, which matches "
+                                  f"{'no entry' if not hits else 'more than one entry'} in {owner}'s brain; "
+                                  "fix the binding before changing entries in this brain")
+            i = hits[0]
+            while i and i not in held:
+                held.add(i)
+                i = nxt.get(i)
+    return held
+
+
+def bound_target(owner: str, rec: dict, records: list[dict]) -> str | None:
+    """The bound entry this record would change, or None."""
+    target = rec.get("supersedes") or rec.get("retires") or rec.get("amends")
+    if not target or os.environ.get(BOUND_OVERRIDE) == "1":
+        return None
+    if rec.get("amends") and set(rec.get("fields") or {}) <= HARMLESS_AMEND:
+        return None
+    return target if target in bound_ids(owner, records) else None
+
+
+def refuse_bound(owner: str, rec: dict, records: list[dict]) -> None:
+    if target := bound_target(owner, rec, records):
+        verb = "supersede" if rec.get("supersedes") else "retire" if rec.get("retires") else "amend"
+        raise BridgeError(f"refused: [{target[:6]}] is bound (a binding holds a draft to it), so it "
+                          f"cannot be {verb}d. Save new words as a new entry; adding it to the binding "
+                          "is the owner's call")
+
+
 def make_entry(owner: str, kind: str, text: str, source: str, *, by: str | None = None,
                supersedes: str | None = None, title: str | None = None, hook: str | None = None,
                name: str | None = None, private: bool = False, between: list[str] | None = None,
@@ -656,6 +734,7 @@ def make_entry(owner: str, kind: str, text: str, source: str, *, by: str | None 
         old = next((x for x in live(records) if x["id"] == e["supersedes"]), None)
         if old is None:
             raise BridgeError(f"{supersedes!r} is already superseded or retired")
+        refuse_bound(owner, e, records)
     # A successor keeps its predecessor's name (links to it survive) and, unless
     # told otherwise, its title, hook and visibility.
     e["name"] = name or (old["name"] if old else default_name(e))
@@ -1037,6 +1116,10 @@ def adopt_plan(owner: str, memdir: Path) -> tuple[list[dict], list[str], list[st
         body = body_of(text)
         if mid in by_id:                                  # managed: was it edited in place?
             e = by_id[mid]
+            if body and body != e["text"].strip() and bound_target(owner, {"supersedes": mid}, records):
+                problems.append(f"{path.name}: [{mid[:6]}] is bound, so the edit is not taken; "
+                                "the file is restored from the brain")
+                continue
             if body and body != e["text"].strip():
                 t, h = edited_title(split_front(text)[0], e)
                 try:
@@ -1201,6 +1284,7 @@ def write(owner: str, build, message: str, push: bool = True) -> tuple[dict, str
         if memdir is not None and memdir.exists():
             adopted, unindex, _ = adopt_plan(owner, memdir)
         rec = build(load(owner) + adopted)
+        refuse_bound(owner, rec, load(owner) + adopted)
         if adopted:
             message += f" (+ {len(adopted)} from the memory folder)"
         status = transact([(owner, x) for x in adopted] + [(owner, rec)], message, push)
@@ -1210,6 +1294,7 @@ def write(owner: str, build, message: str, push: bool = True) -> tuple[dict, str
 
 def save(owner: str, reader: str, kind: str, text: str, source: str, push: bool = True, **kw) -> tuple[dict, str]:
     require(reader, owner, "append")
+    require_reason(kind, text)
     make_entry(owner, kind, text, source, by=reader, **kw)          # refuse before taking the lock
     return write(owner, lambda recs: make_entry(owner, kind, text, source, by=reader, records=recs, **kw),
                  f"brainbridge({owner}): {kind}: {cut(text, 60)[0]}", push)
@@ -1225,6 +1310,7 @@ def amend(owner: str, reader: str, ref: str, fields: dict, push: bool = True) ->
     if what := secret_in(json.dumps(fields)):
         raise BridgeError(f"refused: this looks like it contains {what}")
     rec = {"id": uuid.uuid4().hex, "at": stamp(), "owner": owner, "amends": target, "fields": fields}
+    refuse_bound(owner, rec, load(owner))
     if reader != owner:
         rec["by"] = reader
     return write_meta(owner, reader, rec, f"brainbridge({owner}): amend {target[:8]} ({', '.join(fields)})", push)
@@ -1239,6 +1325,7 @@ def consolidate(owner: str, reader: str, ref: str, push: bool = True) -> str:
 def retire(owner: str, reader: str, ref: str, why: str, push: bool = True) -> str:
     target = resolve(load(owner), ref)
     rec = {"id": uuid.uuid4().hex, "at": stamp(), "owner": owner, "retires": target, "why": why}
+    refuse_bound(owner, rec, load(owner))
     if reader != owner:
         rec["by"] = reader
     return write_meta(owner, reader, rec, f"brainbridge({owner}): retire {target[:8]}: {cut(why, 50)[0]}", push)
@@ -1356,6 +1443,9 @@ def land(build, message: str, push: bool = True):
         ensure_worktree()
         refresh()
         writes, result = build()
+        for n, r in writes:
+            if not n.startswith("_"):
+                refuse_bound(n, r, load(n))
         touched = sorted({n for n, _ in writes if not n.startswith("_")})
         adopted, unindex = [], {}
         for o in touched:
@@ -1664,7 +1754,7 @@ def selftest_meld_beam(ok, raises, t: Path) -> None:
               between=["meld.peer"], push=False)[0]
     m3 = save("test.owner", "test.owner", "fact", "meld: between owner and someone else", "meld test",
               between=["someone.else"], push=False)[0]
-    p1 = save("meld.peer", "meld.peer", "decision", "peer: a decision to give back", "peer test", push=False)[0]
+    p1 = save("meld.peer", "meld.peer", "decision", "peer: a decision to give back Why: test", "peer test", push=False)[0]
     ok("mindmeld never offers an entry to someone it is not between",
        raises(lambda: mindmeld_offer("test.owner", "test.owner", "meld.peer", [m3["id"][:8]], push=False),
               "never melded"))
@@ -1686,7 +1776,7 @@ def selftest_meld_beam(ok, raises, t: Path) -> None:
        and c1.get("melded", {}).get("entry") == m1["id"])
     ok("a between entry melds only to the one it names, and stays between them",
        got.get("meld: between owner and peer", {}).get("between") == ["test.owner"])
-    back = next((e for e in live(load("test.owner")) if e["text"] == "peer: a decision to give back"), {})
+    back = next((e for e in live(load("test.owner")) if e["text"] == "peer: a decision to give back Why: test"), {})
     ok("the other side's gift lands in the offerer's brain, sourced too",
        "(melded from meld.peer" in back.get("source", "") and back.get("by") == "meld.peer")
     ok("an accepted offer cannot be accepted again",
@@ -1868,6 +1958,12 @@ def recall_scan(owner: str, reader: str, query: str, history: bool = False,
     pool = [r for r in recs if not r.get("amends") and not r.get("retires")] if history else live(recs)
     pool = visible(pool, reader, owner)
     words = recall_words(query)
+    # Entry ids, as every listing prints them: "recall 6d4dc4" is that entry itself
+    # (it used to print nothing and exit 0). Ids never mix with word matches.
+    if words and all(re.fullmatch(r"[0-9a-f]{6,32}", w) for w in words):
+        byid = [e for e in pool if any(e["id"].startswith(w) for w in words)]
+        if byid:
+            return padlock_annotate(owner, byid)
     full, partial = [], []
     for n, e in enumerate(pool):
         h = recall_hay(e)
@@ -2070,6 +2166,11 @@ def index_recall(owner: str, reader: str, query: str, strict: bool = False) -> l
         if not words:
             ns = [n for (n,) in con.execute("SELECT n FROM rec WHERE live=1 ORDER BY n")]
             return visible([entry(n) for n in ns], reader, owner)
+        if all(re.fullmatch(r"[0-9a-f]{6,32}", w) for w in words):      # entry ids, as recall_scan
+            ns = [n for n, i in con.execute("SELECT n, id FROM rec WHERE live=1 ORDER BY n")
+                  if any(i.startswith(w) for w in words)]
+            if ns:
+                return visible([entry(n) for n in ns], reader, owner)
         hits: dict[int, int] = {}
         for w in words:
             if len(w) >= 3:
@@ -2361,7 +2462,201 @@ def recall_selftest(ok) -> None:
        == ["The team prefers green for buttons", "Buttons get rounded corners"])
     ok("recall: an empty query still lists every entry", len(recall(o, o, "")) == 4)
     stray = next(e for e in live(load(o)) if e["text"] == "Nothing about colour here")["id"][:6]
-    ok("recall: the random id inside a name never matches", not recall(o, o, stray, strict=True))
+    ok("recall: an entry id, as listings print it, finds that entry and only it",
+       [e["text"] for e in recall(o, o, stray)] == ["Nothing about colour here"])
+    ok("recall: a fragment of the random id inside a name never matches",
+       not recall(o, o, stray[:5], strict=True) and not recall(o, o, stray[1:], strict=True))
+
+
+# ── Reconcile: near-duplicates across brains ───────────────────────────────
+
+RECONCILE_KINDS = ("preference", "lesson", "decision", "fact")
+RECONCILE_MIN = 0.5      # share of content words two entries have in common
+
+
+def _content_words(text: str) -> set[str]:
+    """Words that carry meaning, crudely stemmed, so 'prefers' meets 'preferred'."""
+    out = set()
+    for w in re.findall(r"[a-z0-9][a-z0-9'-]*", text.lower()):
+        w = w.strip("'-")
+        if len(w) < 3 or w in RECALL_SKIP:
+            continue
+        for suf in ("ings", "ing", "ed", "es", "ly", "s"):
+            if len(w) > len(suf) + 3 and w.endswith(suf):
+                w = w[: -len(suf)]
+                break
+        out.add(w)
+    return out
+
+
+def reconcile(reader: str, brains: list[str] | None = None, min_share: float = RECONCILE_MIN) -> list[dict]:
+    """Pairs of live entries, in brains the reader may read, that say nearly the
+    same thing in different words or at different times: a preference one agent
+    learned in March and another relearned in May, a lesson two agents each
+    wrote down. Read-only. Each pair is a proposal for a person to consolidate
+    (supersede the older with the newer, or keep both where the context
+    differs); BrainBridge changes nothing.
+    Identical texts are left out: those agree."""
+    names = brains or [o for o in owners() if can(reader, o)]
+    pool = []
+    for o in names:
+        require(reader, o, "read")
+        for e in visible(live(load(o)), reader, o):
+            if e["kind"] in RECONCILE_KINDS:
+                ws = _content_words(" ".join(str(e.get(k, "")) for k in ("title", "text")))
+                if len(ws) >= 3:
+                    pool.append((o, e, ws))
+    pairs = []
+    for i in range(len(pool)):
+        oi, ei, wi = pool[i]
+        for j in range(i + 1, len(pool)):
+            oj, ej, wj = pool[j]
+            if ei["text"].strip() == ej["text"].strip():
+                continue
+            share = len(wi & wj) / len(wi | wj)
+            if share >= min_share:
+                older, newer = sorted(((oi, ei), (oj, ej)), key=lambda t: t[1]["at"])
+                pairs.append({"share": round(share, 2), "older": older, "newer": newer,
+                              "same_brain": oi == oj})
+    pairs.sort(key=lambda p: (-p["share"], p["newer"][1]["at"]), reverse=False)
+    return pairs
+
+
+def reconcile_selftest(ok) -> None:
+    """Called by selftest() once its temporary store is up."""
+    a, b, c = "rec.alpha", "rec.beta", "rec.gamma"
+    save(a, a, "preference", "Sam prefers short replies with one question at a time", "t", push=False)
+    save(b, b, "preference", "Sam preferred short replies, one question at a time, with a recommendation", "t",
+         push=False)
+    save(a, a, "lesson", "Render the page before saying a deploy is live", "t", push=False)
+    save(b, b, "lesson", "Render the page before saying a deploy is live", "t", push=False)   # identical: agrees
+    save(b, b, "fact", "The office closes at six", "t", push=False)
+    save(c, c, "preference", "Sam prefers short replies with one question at a time, always", "t", push=False)
+    grant(b, a, "read", None, "t", push=False)
+    found = reconcile(a)
+    texts = [(p["older"][1]["text"], p["newer"][1]["text"]) for p in found]
+    ok("reconcile: a preference two agents wrote differently is proposed, older first",
+       ("Sam prefers short replies with one question at a time",
+        "Sam preferred short replies, one question at a time, with a recommendation") in texts)
+    ok("reconcile: identical texts agree and are left out",
+       not any(o == n for o, n in texts))
+    ok("reconcile: a brain the reader cannot read is never searched",
+       not any(p["older"][0] == c or p["newer"][0] == c for p in found))
+    ok("reconcile: unrelated entries are not paired",
+       not any("office" in o or "office" in n for o, n in texts))
+    before = len(load(a))
+    again = reconcile(a)
+    ok("reconcile: it writes nothing", len(load(a)) == before and len(again) == len(found))
+
+
+# ── Semantic recall: an optional embedding command ─────────────────────────
+#
+# Word matching misses paraphrase ("kept it short" vs "prefers brief replies"):
+# on LongMemEval's preference questions, 53% of evidence lands in the top 10.
+# An embedding model closes that gap, but the
+# core stays standard-library Python, so the model is a command the person
+# chooses and installs: BRAINBRIDGE_EMBED_CMD, or ~/.config/brainbridge/embed-cmd.
+# It reads {"texts": [...]} as JSON on stdin and writes {"vectors": [[...], ...]}
+# on stdout, one vector per text. Nothing is downloaded by BrainBridge, and no
+# entry leaves the machine unless the command the person chose sends it.
+
+EMBED_CMD_FILE = Path.home() / ".config" / "brainbridge" / "embed-cmd"
+SEMANTIC_MAX = 10         # entries semantic recall adds after the word matches
+
+
+def embed_cmd() -> str:
+    return os.environ.get("BRAINBRIDGE_EMBED_CMD") or (
+        EMBED_CMD_FILE.read_text().strip() if EMBED_CMD_FILE.exists() else "")
+
+
+def embed(texts: list[str], query_index: int | None = None) -> list[list[float]]:
+    cmd = embed_cmd()
+    if not cmd:
+        raise BridgeError("semantic recall needs an embedding command: set BRAINBRIDGE_EMBED_CMD or write one "
+                          f"to {EMBED_CMD_FILE}. It reads {{\"texts\": [...]}} on stdin and writes "
+                          "{\"vectors\": [[...]]}. BrainBridge does not pick or download a model.")
+    # query_index marks the one text that is a search query, so a model that
+    # embeds queries differently (a search prefix, as Arctic and E5 do) can;
+    # a command that ignores it still works.
+    payload = {"texts": texts} if query_index is None else {"texts": texts, "query_index": query_index}
+    r = subprocess.run(cmd, shell=True, input=json.dumps(payload), capture_output=True, text=True,
+                       timeout=300)
+    if r.returncode:
+        raise BridgeError(f"the embedding command failed: {(r.stderr or r.stdout).strip()[:300]}")
+    try:
+        vecs = json.loads(r.stdout)["vectors"]
+        assert len(vecs) == len(texts) and all(isinstance(v, list) and v for v in vecs)
+    except (ValueError, KeyError, AssertionError, TypeError):
+        raise BridgeError("the embedding command must print {\"vectors\": [[...], ...]}, one per text")
+    return vecs
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    if len(a) != len(b):
+        raise BridgeError(f"the embedding command returned vectors of different lengths ({len(a)} and {len(b)}); "
+                          "nothing is trusted from it")
+    dot = sum(x * y for x, y in zip(a, b))
+    na, nb = math.sqrt(sum(x * x for x in a)), math.sqrt(sum(y * y for y in b))
+    return dot / (na * nb) if na and nb else 0.0
+
+
+def recall_semantic(owner: str, reader: str, query: str, history: bool = False) -> list[dict]:
+    """recall(), then up to SEMANTIC_MAX entries the words missed, ranked by
+    meaning: each marked "similar" with its cosine score."""
+    hits = recall(owner, reader, query, history)
+    if not query.strip():
+        return hits
+    have = {e["id"] for e in hits}
+    recs = load(owner)
+    pool = [r for r in recs if not r.get("amends") and not r.get("retires")] if history else live(recs)
+    rest = [e for e in visible(pool, reader, owner) if e["id"] not in have]
+    if not rest:
+        return hits
+    vecs = embed([query] + [" ".join(str(e.get(k, "")) for k in ("title", "text")) for e in rest], query_index=0)
+    q = vecs[0]
+    ranked = sorted(zip(rest, vecs[1:]), key=lambda t: -_cosine(q, t[1]))[:SEMANTIC_MAX]
+    for e, v in ranked:
+        e["similar"] = round(_cosine(q, v), 3)
+    return hits + padlock_annotate(owner, [e for e, _ in ranked])
+
+
+def semantic_selftest(ok, raises) -> None:
+    """Called by selftest() once its temporary store is up. A toy embedder that
+    knows one paraphrase proves the plumbing, not any model's quality."""
+    o = "sem.owner"
+    save(o, o, "preference", "Sam wants brief replies", "t", push=False)
+    save(o, o, "fact", "The launch is on Monday", "t", push=False)
+    toy = ("python3 -c \"import json,sys;t=json.load(sys.stdin)['texts'];"
+           "print(json.dumps({'vectors':[[1.0 if any(w in x.lower() for w in ('brief','short','concise')) else 0.0,"
+           "1.0 if 'launch' in x.lower() else 0.0, 0.1] for x in t]}))\"")
+    saved = os.environ.get("BRAINBRIDGE_EMBED_CMD")
+    os.environ.pop("BRAINBRIDGE_EMBED_CMD", None)
+    try:
+        global EMBED_CMD_FILE
+        real_file, EMBED_CMD_FILE = EMBED_CMD_FILE, Path("/nonexistent/brainbridge-embed-cmd")
+        try:
+            ok("semantic recall: with no embedding command it says how to add one, and runs nothing",
+               raises(lambda: recall_semantic(o, o, "keep answers short"), "embedding command"))
+        finally:
+            EMBED_CMD_FILE = real_file
+        os.environ["BRAINBRIDGE_EMBED_CMD"] = toy
+        words = [e["text"] for e in recall(o, o, "keep answers short")]
+        hits = recall_semantic(o, o, "keep answers short")
+        ok("semantic recall: finds a paraphrase the words miss, marked similar",
+           "Sam wants brief replies" not in words and hits and hits[0]["text"] == "Sam wants brief replies"
+           and hits[0]["similar"] > 0.9)
+        os.environ["BRAINBRIDGE_EMBED_CMD"] = toy.replace("t=json.load(sys.stdin)['texts'];",
+                                                          "d=json.load(sys.stdin);t=d['texts'];"
+                                                          "assert d.get('query_index')==0;")
+        ok("semantic recall: tells the embedder which text is the query (query_index 0)",
+           bool(recall_semantic(o, o, "keep answers short")))
+        os.environ["BRAINBRIDGE_EMBED_CMD"] = "echo '{\"vectors\": []}'"
+        ok("semantic recall: a command that returns the wrong shape is refused, not trusted",
+           raises(lambda: recall_semantic(o, o, "short"), "one per text"))
+    finally:
+        os.environ.pop("BRAINBRIDGE_EMBED_CMD", None)
+        if saved is not None:
+            os.environ["BRAINBRIDGE_EMBED_CMD"] = saved
 
 
 def padlock_selftest(ok, raises) -> None:
@@ -2390,14 +2685,14 @@ def padlock_selftest(ok, raises) -> None:
         ok("PadLock: a second init finds the key already published", "already published" in padlock_init(o))
         ok("PadLock: the private key's text is refused by save",
            raises(lambda: save(o, o, "fact", key.read_text(), "t", push=False), "private key"))
-        s = save(o, o, "decision", "signed decision", "t", push=False)[0]
+        s = save(o, o, "decision", "signed decision Why: t", "t", push=False)[0]
         ok("PadLock: a keyed author's save is signed", s.get("sig", {}).get("by") == o)
         ok("PadLock: a sign is counted as padlock_signed when telemetry is on",
            TELEMETRY_LOG.exists() and '"padlock_signed"' in TELEMETRY_LOG.read_text())
         marks = padlock_marks(o)
         ok("PadLock: it verifies as signed", marks[s["id"]] == "signed" and marks[u["id"]] == "unsigned")
         amend(o, o, s["id"][:8], {"title": "amended"}, push=False)
-        sup = save(o, o, "decision", "signed successor", "t", supersedes=s["id"][:8], push=False)[0]
+        sup = save(o, o, "decision", "signed successor Why: t", "t", supersedes=s["id"][:8], push=False)[0]
         retire(o, o, u["id"][:8], "test", push=False)
         recs = load(o)
         ok("PadLock: amend, supersede and retire records are signed and verify",
@@ -2498,12 +2793,19 @@ def selftest() -> int:
         REPO, WORKTREE = t / "a", t / "wt-a"
         DEFAULT_MEMDIR = {"test.owner": mem}
 
-        a, st = save("test.owner", "test.owner", "decision", "We are on a Team plan", "the owner, in session")
+        ok("a decision with no reason is refused",
+           raises(lambda: require_reason("decision", "We are on a Team plan"), "needs its reason"))
+        ok("a decision with a Why: line passes", not raises(lambda: require_reason("decision", "Use Postgres\n\nWhy: the team knows it"), "needs its reason"))
+        ok("a hunch counts as a reason", not raises(lambda: require_reason("decision", "Ship it. Why: intuition, to be validated against data"), "needs its reason"))
+        ok("'because' alone is not a Why: line", raises(lambda: require_reason("decision", "Use A because B"), "needs its reason"))
+        ok("a fact needs no reason", not raises(lambda: require_reason("fact", "We are on a Team plan"), "needs its reason"))
+        ok("save() refuses a bare decision", raises(lambda: save("test.owner", "test.owner", "decision", "bare", "t", push=False), "needs its reason"))
+        a, st = save("test.owner", "test.owner", "decision", "We are on a Team plan Why: test", "the owner, in session")
         ok("a save is committed and pushed from the data worktree", st == "committed and pushed")
         log = run("git", "--git-dir", str(t / "remote.git"), "log", "--oneline", "main").stdout
         ok("the remote has the save", "We are on a Team plan" in log)
         b, _ = save("test.owner", "test.owner", "preference", "Keep replies short", "the owner, in session")
-        c, _ = save("test.owner", "test.owner", "decision", "Team plan, 6 seats", "the owner, in session",
+        c, _ = save("test.owner", "test.owner", "decision", "Team plan, 6 seats Why: test", "the owner, in session",
                     supersedes=a["id"][:6])
         ok("a successor inherits its predecessor's name", c["name"] == a["name"])
         ids = {e["id"] for e in live(load("test.owner"))}
@@ -2580,7 +2882,7 @@ def selftest() -> int:
         ok("and the later one still pushed", st == "committed and pushed")
 
         # Grants, teleport, visibility.
-        p, _ = save("test.owner", "test.owner", "decision", "Just between us", "the owner", private=True)
+        p, _ = save("test.owner", "test.owner", "decision", "Just between us Why: test", "the owner", private=True)
         ok("no grant, no teleport", raises(lambda: brief("test.owner", "other.agent"), "no read grant"))
         g, _ = grant("test.owner", "other.agent", "read", 30, "test")
         ok("a read grant lets another handle open the brain", "test.owner" in brief("test.owner", "other.agent"))
@@ -2692,6 +2994,52 @@ def selftest() -> int:
         mirror("test.owner", mem)
         ok("a retired entry's memory file is removed", not any(mem.glob(f"{b['name']}.md")))
         ok("a hand-written file that was never managed is never deleted", (mem / "x.md").exists())
+
+        # Bound entries: what a binding holds, no agent rewrites.
+        global BOUND_DIR
+        saved_bound = BOUND_DIR
+        BOUND_DIR = t / "bound"
+        try:
+            k, _ = save("test.owner", "test.owner", "decision", "Releases go out on Tuesdays Why: the owner said so", "the owner")
+            free, _ = save("test.owner", "test.owner", "fact", "an unbound fact", "t")
+            BOUND_DIR.mkdir()
+            (BOUND_DIR / "t.json").write_text(json.dumps({"owner": "test.owner", "entries": [k["id"][:6]]}))
+            ok("a bound entry cannot be superseded", raises(lambda: save(
+                "test.owner", "test.owner", "decision", "Releases go out any day Why: t", "t", supersedes=k["id"][:6]), "is bound"))
+            ok("a bound entry cannot be retired", raises(lambda: retire("test.owner", "test.owner", k["id"][:6], "t"), "is bound"))
+            ok("a bound entry's text-bearing fields cannot be amended",
+               raises(lambda: amend("test.owner", "test.owner", k["id"][:6], {"title": "x"}), "is bound"))
+            consolidate("test.owner", "test.owner", k["id"][:6])
+            ok("consolidating or confirming a bound entry still works",
+               next(e for e in live(load("test.owner")) if e["id"] == k["id"]).get("consolidated"))
+            ok("an unbound entry is unaffected", save("test.owner", "test.owner", "fact", "an unbound fact, revised",
+                                                    "t", supersedes=free["id"][:6])[0]["supersedes"] == free["id"])
+            mirror("test.owner", mem)
+            kf = next(mem.glob(f"{k['name']}.md"))
+            kf.write_text(kf.read_text().replace("Releases go out on Tuesdays", "Releases go out on Fridays"))
+            save("test.owner", "test.owner", "fact", "a later save adopts the folder", "t")
+            ok("an in-place edit of a bound entry is not adopted",
+               next(e for e in live(load("test.owner")) if e["id"] == k["id"])["text"].startswith("Releases go out on Tuesdays"))
+            ok("and its file is restored from the brain", "Releases go out on Tuesdays" in kf.read_text())
+            os.environ[BOUND_OVERRIDE] = "1"
+            try:
+                k2, _ = save("test.owner", "test.owner", "decision", "Releases go out on Tuesdays, stated again Why: the owner",
+                             "the owner", supersedes=k["id"][:6])
+            finally:
+                del os.environ[BOUND_OVERRIDE]
+            ok("the owner's override lets a bound entry be replaced", k2["supersedes"] == k["id"])
+            ok("and the replacement is bound in turn",
+               raises(lambda: retire("test.owner", "test.owner", k2["id"][:6], "t"), "is bound"))
+            (BOUND_DIR / "broken.json").write_text("{not json")
+            (BOUND_DIR / "broken.json").unlink()
+            (BOUND_DIR / "typo.json").write_text(json.dumps({"owner": "test.owner", "entries": ["0123456789ab"]}))
+            ok("a binding naming no entry refuses instead of skipping it",
+               raises(lambda: retire("test.owner", "test.owner", k2["id"][:6], "t"), "matches no entry"))
+            (BOUND_DIR / "broken.json").write_text("{not json")
+            ok("an unreadable binding refuses instead of switching off",
+               raises(lambda: retire("test.owner", "test.owner", k2["id"][:6], "t"), "unreadable"))
+        finally:
+            BOUND_DIR = saved_bound
         ok("an ambiguous or unknown id is refused", raises(lambda: resolve(load("test.owner"), "zzzz"), "no entry"))
         ok("a long description with no colon stays whole as the title",
            title_hook("Project home, the giveaway site at example.org; the spec before the launch")
@@ -2820,6 +3168,8 @@ def selftest() -> int:
         padlock_selftest(ok, raises)                                   # PadLock v0.1
         selftest_meld_beam(ok, raises, t)                   # MindMeld and TransporterBeam
         recall_selftest(ok)                                 # recall ranks partial matches
+        reconcile_selftest(ok)                              # near-duplicates across brains
+        semantic_selftest(ok, raises)                       # the embedding command seam
         setup_selftest(ok)                                  # brainbridge setup
         index_selftest(ok)                                  # the recall index matches the scan
         # A deleted data worktree is rebuilt, and reads are current again.
@@ -3252,7 +3602,8 @@ def index_selftest(ok) -> None:
             if ids and i % 7 == 0:
                 kw["supersedes"] = ids[rng.randrange(len(ids))][:8]
             try:
-                e, _ = save(o, o, rng.choice(("fact", "decision", "lesson")), text, f"test {i}", False, **kw)
+                kind = rng.choice(("fact", "decision", "lesson"))
+                e, _ = save(o, o, kind, text + (" Why: t" if kind == "decision" else ""), f"test {i}", False, **kw)
                 ids.append(e["id"])
             except BridgeError:
                 continue
@@ -3710,6 +4061,7 @@ def main() -> int:
     s.add_argument("text"); s.add_argument("--kind", required=True, choices=KINDS)
     s.add_argument("--source", required=True); s.add_argument("--supersedes")
     s.add_argument("--title"); s.add_argument("--hook")
+    s.add_argument("--why", help="the reason, appended as a Why: line. REQUIRED for a decision, even if it is a hunch")
     s.add_argument("--private", action="store_true", help="only you (and BRAINBRIDGE_ROOT, if set)")
     s.add_argument("--between", help="only you and these handles, comma-separated; no grant widens it")
     s.add_argument("--review-days", type=int)
@@ -3729,6 +4081,8 @@ def main() -> int:
     q = sub.add_parser("recall"); q.add_argument("query", nargs="?", default="")
     q.add_argument("--history", action="store_true", help="include superseded entries")
     q.add_argument("--strict", action="store_true", help="only entries holding every word")
+    q.add_argument("--semantic", action="store_true", help="also rank by meaning, through your embedding command "
+                   "(BRAINBRIDGE_EMBED_CMD); finds paraphrases the words miss")
     g = sub.add_parser("grant", help="let another handle read or write your brain")
     g.add_argument("grantee"); g.add_argument("--scope", choices=SCOPES, default="read")
     g.add_argument("--days", type=int); g.add_argument("--source", required=True)
@@ -3756,6 +4110,10 @@ def main() -> int:
     x.add_argument("--include-private", action="store_true", help="markdown forms: add private and between entries")
     x = bms.add_parser("import", help="bring a JSONL bundle or a Claude Code memory folder in")
     x.add_argument("file"); x.add_argument("--as", dest="as_", default=argparse.SUPPRESS, help="whose brain")
+    rc = sub.add_parser("reconcile", help="near-duplicate preferences, lessons, decisions and facts across the "
+                        "brains you can read: proposals to consolidate; writes nothing")
+    rc.add_argument("brains", nargs="*", help="which brains (default: every one you can read)")
+    rc.add_argument("--min", type=float, default=RECONCILE_MIN, help="share of words in common (0 to 1)")
     v = sub.add_parser("revoke"); v.add_argument("grant_id")
     sub.add_parser("access", help="who can open which brain")
     y = sub.add_parser("sync"); y.add_argument("--memdir")
@@ -3851,6 +4209,8 @@ def main() -> int:
     push = not a.no_push
 
     if a.cmd == "save":
+        if a.why:
+            a.text = f"{a.text}\n\n**Why:** {a.why}"
         e, st = save(owner, reader, a.kind, a.text, a.source, push, supersedes=a.supersedes,
                      title=a.title, hook=a.hook, private=a.private, review_days=a.review_days, term=a.term,
                      between=a.between.split(",") if a.between else None)
@@ -3888,13 +4248,27 @@ def main() -> int:
     elif a.cmd == "open":
         print(brief(check_handle(a.brain), reader))
     elif a.cmd == "recall":
-        hits = recall(owner, reader, a.query, a.history, a.strict)
+        hits = (recall_semantic(owner, reader, a.query, a.history) if a.semantic
+                else recall(owner, reader, a.query, a.history, a.strict))
         for i, e in enumerate(hits):
             if e.get("matched") and not (i and hits[i - 1].get("matched")):
                 print("  partial matches, most words first:")
-            part = f" (matched {e['matched'][0]} of {e['matched'][1]} words)" if e.get("matched") else ""
+            part = (f" (matched {e['matched'][0]} of {e['matched'][1]} words)" if e.get("matched") else
+                    f" (similar in meaning, {e['similar']})" if "similar" in e else "")
             print(f"  [{e['id'][:6]}] {e['kind']:10} {e['text']}\n{'':21}— {e['source']}{padlock_tag(e)}{part}")
         telemetry_event("recalled", client="cli")
+    elif a.cmd == "reconcile":
+        pairs = reconcile(reader, a.brains or None, a.min)
+        if not pairs:
+            print("  nothing to reconcile: no two entries say nearly the same thing differently")
+        for p in pairs:
+            (oo, eo), (on, en) = p["older"], p["newer"]
+            print(f"  {int(p['share'] * 100)}% alike{' (same brain)' if p['same_brain'] else ''}:")
+            print(f"    older  {oo}:[{eo['id'][:6]}] {eo['at'][:10]} {eo['kind']:10} {eo['text']}")
+            print(f"    newer  {on}:[{en['id'][:6]}] {en['at'][:10]} {en['kind']:10} {en['text']}")
+        if pairs:
+            print("  nothing written. To consolidate, the owner saves the merged entry with --supersedes <id>, "
+                  "or keeps both where the context differs.")
     elif a.cmd == "grant":
         kw = {"kinds": a.kinds.split(",") if a.kinds else None, "match": a.match,
               "ids": a.ids.split(",") if a.ids else None, "autoload": not a.no_autoload}

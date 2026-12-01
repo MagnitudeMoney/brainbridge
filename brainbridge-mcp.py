@@ -78,7 +78,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          "brain": {**BRAIN, "description": "Whose brain. Defaults to your own."},
          "kind": {"type": "string", "enum": list(bb.KINDS)},
-         "text": {"type": "string", "description": "The thing to remember, with the why."},
+         "text": {"type": "string", "description": "The thing to remember, with the why. A decision REQUIRES 'Why:' in its text (a hunch counts: 'Why: intuition, to be validated against data'); it is refused without one."},
          "source": {"type": "string", "description": "Where it came from: 'the owner, in session 2026-10-12', a ticket, a commit. Required."},
          "title": {"type": "string", "description": "Up to 60 characters, for the index loaded into every session."},
          "hook": {"type": "string", "description": "One line after the title in the index."},
@@ -433,7 +433,7 @@ def crossclient_checks(ok) -> None:
         err, _ = codex.tool("brain_grant", grantee="gemini.agent", scope="append",
                             source="selftest: one brain for both makers", confirm=True)
         ok("UT: codex grants gemini append on its brain, over the protocol", not err)
-        err, said = codex.tool("brain_save", kind="decision", text="Codex and Gemini share one ledger",
+        err, said = codex.tool("brain_save", kind="decision", text="Why: selftest. Codex and Gemini share one ledger",
                                source="selftest, codex side")
         ok("UT: codex saves, untitled", not err and "saved [" in said)
         err, found = gemini.tool("brain_recall", brain="codex.agent", query="share one ledger")
