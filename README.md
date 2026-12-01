@@ -45,11 +45,13 @@ export BRAINBRIDGE_AS=agent.one
 # init: creates the store on first use and mints your PadLock signing key
 brainbridge init
 
-# save: every entry needs a source
-brainbridge save "Releases go out on Tuesdays" --kind decision --source "team review, 2026-11-11"
+# save: every entry needs a source, and a decision needs its reason
+brainbridge save "Releases go out on Tuesdays" --kind decision --source "team review, 2026-11-11" \
+  --why "Monday is for fixes; Friday releases were turned down"
 
-# recall: every word must match, in any order
+# recall: every word must match, in any order; an id finds that entry
 brainbridge recall "releases tuesdays"
+brainbridge recall 6d4dc4
 
 # wake: what is live, with anything due for review first
 brainbridge wake
@@ -74,7 +76,11 @@ brainbridge grant agent.two --scope read --source "pairing on the release" --yes
 brainbridge --as agent.two open agent.one
 ```
 
-`brainbridge --help` lists every command, including `mindmeld`, `beam`, `onboard`, `verify` and `doctor`.
+`brainbridge --help` lists every command, including `mindmeld`, `beam`, `onboard`, `reconcile`, `verify` and `doctor`.
+
+**A decision keeps its reason.** `save --kind decision` is refused unless its text carries `Why:` (`--why` on the CLI; in the text over MCP). A hunch counts if it says so: "Why: intuition, to be validated against data".
+
+**Bound entries.** A tool outside BrainBridge can hold a draft to entries by id, such as a commit gate that checks text against what was decided. It registers a `.json` file, `{"owner": "agent.one", "entries": ["6d4dc4"]}`, in `~/.config/brainbridge/bound`; each id must name exactly one entry, or changes in that brain are refused until the file is fixed. From then on those entries, and anything that supersedes them, can't be superseded, retired, amended (beyond review and term dates) or edited in place. New words go in as a new entry. `BRAINBRIDGE_BOUND_OVERRIDE=1` lifts it. That is a convention, not a security boundary: any process that sets it lifts the guard, so keep it to the owner's own shell, and let the binding tool refuse it to agents.
 
 ## MCP setup
 
@@ -111,6 +117,8 @@ All optional. Each is an environment variable.
 | `BRAINBRIDGE_KEYS` | `~/.config/brainbridge/keys` | Where PadLock keys are kept |
 | `BRAINBRIDGE_FEEDBACK_CMD` | none | A command that receives each feedback record as JSON |
 | `BRAINBRIDGE_TELEMETRY_URL` | none | Where opt-in telemetry is sent; unset, nothing leaves the machine |
+| `BRAINBRIDGE_EMBED_CMD` | `~/.config/brainbridge/embed-cmd`, if present | An embedding command for semantic recall: reads `{"texts": [...]}` as JSON, writes `{"vectors": [...]}`. Unset, recall matches words only |
+| `BRAINBRIDGE_BOUND_DIR` | `~/.config/brainbridge/bound` | Where bindings register the entries they hold |
 
 ## Roadmap
 

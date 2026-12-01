@@ -132,6 +132,12 @@ First public spec, released with brainbridge.sh.
 
 - The report after opt-in: `brainbridge report` and `brain_report`, read from the local TallyTelemetry log. No new events and nothing new sent.
 
+### v0.1 · 2026-12-01
+
+- A `decision` entry carries its reason: its text contains `Why:` (case-insensitive; the CLI's `--why` appends `**Why:** ...`). `save` refuses a decision without one; entries copied in by import, MindMeld or TransporterBeam keep the text they arrive with. Entries already written are unchanged.
+- Bound entries: a binding file (`*.json`, `{"owner", "entries"}`) names entries that, with their successors, are not superseded, retired, amended (beyond `term`, `review_by` and confirmation fields) or edited in place. It is local configuration, not part of the store.
+- Recall by id, near-duplicate reconcile across brains, and an optional embedding command for semantic recall. Reading only; the format is unchanged.
+
 ### Planned: v0.2
 
 - Encryption of private and `between` entries (age: X25519 + ChaCha20-Poly1305).
