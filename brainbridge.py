@@ -2960,6 +2960,10 @@ def selftest() -> int:
             pt = json.loads(old_cfg.read_text())["hooks"]["PostToolUse"]
             ok("install-autoload upgrades an old Write|Edit matcher to include Bash, without a second hook",
                len(pt) == 1 and pt[0]["matcher"] == "Write|Edit|Bash")
+            ok("install-autoload repoints a hook naming another copy's path, without a second hook",
+               len(pt) == 1 and len(pt[0]["hooks"]) == 1
+               and pt[0]["hooks"][0]["command"] == f'/usr/bin/python3 "{stable_path()}" hook')
+            ok("and a second run finds nothing to change", "already" in install_autoload(old_cfg))
             import io
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
@@ -3274,6 +3278,13 @@ def install_autoload(settings: Path | None = None) -> str:
                 if extra and m.get("matcher") != extra["matcher"]:
                     m["matcher"] = extra["matcher"]
                     added.append(f"{event} matcher")
+                # A hook naming another copy (one that moved, or was deleted) is
+                # not installed: it runs stale code or nothing. Point it here.
+                for h in m.get("hooks", []):
+                    if "brainbridge.py" in h.get("command", "") and h["command"].endswith(f" {sub}") \
+                            and h["command"] != f"{me} {sub}":
+                        added.append(f"{event} path (was {h['command'][:-len(sub) - 1]})")
+                        h["command"] = f"{me} {sub}"
             continue
         entries.append({**extra, "hooks": [{"type": "command", "command": f"{me} {sub}",
                                             "timeout": 15 if sub == "autoload" else 60}]})
