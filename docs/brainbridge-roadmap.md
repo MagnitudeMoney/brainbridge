@@ -39,6 +39,11 @@ Today a private entry is hidden by BrainBridge's own rules: only its owner and t
 The benchmark's larger set: the same 500 questions, with about 10 times the history each. The harness already streams it one question at a time.
 - **Done means:** a retrieval table for all 470 answerable questions, published beside run 1's.
 
+### 2a. LoCoMo, the second benchmark
+[LoCoMo](https://github.com/snap-research/locomo) (ACL 2024): ten conversations, each about 300 turns across months, and about 1,986 questions labelled with the exact turns that hold the answer. Builders of long-horizon agents say it tracks real behaviour better than LongMemEval does. The harness is [`benchmarks/brainbridge-locomo.py`](../benchmarks/brainbridge-locomo.py), the same recall and answer stages as LongMemEval, scored with LoCoMo's own F1 and with a model judge.
+- **Waits on:** the dataset is CC BY-NC 4.0, so running it waits on a yes to that licence. Only scores are published, never the data.
+- **Done means:** a retrieval table for every question and an answer run on a stratified sample, published beside the LongMemEval runs.
+
 ### 3. Counting across sessions
 At 38.5% in run 1, this is the weakest kind of answer. These questions need every piece, and recall often returns only some of them.
 - **Try, in this order:**
