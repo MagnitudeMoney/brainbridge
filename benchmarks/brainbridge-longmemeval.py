@@ -28,11 +28,27 @@ across sessions. Preferences are long-term, so they load in every session's
 index (the wake), and the answer stage sees them all. Cost: one model call
 per question (batched over its sessions); --cache keeps them for reruns.
 
+--semantic (IIN-76) ranks by meaning as well as by words, through the same
+embedding command semantic recall uses (BRAINBRIDGE_EMBED_CMD, or
+~/.config/brainbridge/embed-cmd). Every turn and the question are embedded,
+one command call per question. Two ways to use it:
+  --semantic fuse     (the default) the word ranking and the meaning ranking
+                      merged by reciprocal rank fusion (k=60). An entry found
+                      by meaning alone scores 1/(k+rank) once, so it trails
+                      every entry that ranks well in both: fusion can still
+                      leave a paraphrase outside the top 10.
+  --semantic meaning  meaning alone, words ignored: the ceiling the model gives.
+This measures whether meaning closes the paraphrase gap (preference questions,
+53.3% @10 on words alone). The product's `recall --semantic` appends up to 10
+meaning matches after the word matches instead; whichever ranking moves the
+number is what the product should follow.
+
 Data: longmemeval_s_cleaned.json from huggingface.co/datasets/xiaowu0162/
 longmemeval-cleaned (277 MB). Pass its path; it is never copied into a repo.
 
   benchmarks/brainbridge-longmemeval.py retrieval DATA.json [--sample 50] [--out results.json]
   benchmarks/brainbridge-longmemeval.py qa DATA.json --sample 50 [--model claude-sonnet-5-5]
+  benchmarks/brainbridge-longmemeval.py retrieval DATA.json --type single-session-preference --semantic [meaning]
 """
 from __future__ import annotations
 
@@ -79,6 +95,8 @@ def owner_for(qid: str) -> str:
 
 
 AGENT_PREFS = False
+SEMANTIC = ""       # "", "fuse" or "meaning"
+RRF_K = 60          # reciprocal rank fusion's usual constant
 CACHE: Path | None = None
 MODEL = "claude-sonnet-5-5"
 
@@ -157,9 +175,33 @@ def retrieve(owner: str, question: str) -> list[dict]:
         for e in bb.recall(owner, owner, w):
             score[e["id"]] += 1
             by_id[e["id"]] = e
-    for n, e in enumerate(bb.live(bb.load(owner))):
+    every = bb.live(bb.load(owner))
+    for n, e in enumerate(every):
         order[e["id"]] = n
-    return [by_id[i] for i in sorted(score, key=lambda i: (-score[i], -order.get(i, 0)))]
+    words = [by_id[i] for i in sorted(score, key=lambda i: (-score[i], -order.get(i, 0)))]
+    if SEMANTIC == "meaning":
+        return meaning(every, question)
+    return fuse(words, meaning(every, question)) if SEMANTIC == "fuse" else words
+
+
+def meaning(entries: list[dict], question: str) -> list[dict]:
+    """Every entry, closest in meaning to the question first: one embedding-command call."""
+    if not entries:
+        return []
+    vecs = bb.embed([question] + [" ".join(str(e.get(k, "")) for k in ("title", "text")) for e in entries],
+                    query_index=0)
+    return [e for e, _ in sorted(zip(entries, vecs[1:]), key=lambda t: -bb._cosine(vecs[0], t[1]))]
+
+
+def fuse(*rankings: list[dict]) -> list[dict]:
+    """Reciprocal rank fusion: each ranking gives an entry 1/(k + rank); highest total first."""
+    score: dict[str, float] = collections.Counter()
+    by_id: dict[str, dict] = {}
+    for ranking in rankings:
+        for r, e in enumerate(ranking, 1):
+            score[e["id"]] += 1 / (RRF_K + r)
+            by_id[e["id"]] = e
+    return [by_id[i] for i in sorted(score, key=lambda i: -score[i])]
 
 
 def stream(path: Path):
@@ -268,7 +310,8 @@ def report(rows: list[dict], ks) -> None:
         strict = f"{100 * sum(r['strict_hit'] for r in rs) / len(rs):5.1f}"
         chance = f"{100 * sum(r['chance@10'] for r in rs) / len(rs):5.1f}"
         print(f"  {label:<27}{len(rs):>4}  {cells}   {alls}   {strict}   {chance}")
-    print(f"\n  evidence session found in the top k entries (%), BrainBridge recall, no dreamer, no model")
+    how = {"fuse": "words + meaning (rank fusion)", "meaning": "meaning alone"}.get(SEMANTIC, "no model")
+    print(f"\n  evidence session found in the top k entries (%), BrainBridge recall, no dreamer, {how}")
     print(f"  {'question type':<27}{'n':>4}  " + "  ".join(f"{'@' + str(k):>5}" for k in ks) + "   all@10  one-recall  chance@10")
     for t in QTYPES:
         rs = [r for r in rows if r["type"] == t]
@@ -347,9 +390,14 @@ def main() -> None:
     p.add_argument("--type", choices=QTYPES, help="only questions of this type")
     p.add_argument("--agent-prefs", action="store_true", help="the agent saves preferences as it works (run 3)")
     p.add_argument("--cache", type=Path, help="keep the agent's preferences here, for reruns")
+    p.add_argument("--semantic", nargs="?", const="fuse", default="", choices=["fuse", "meaning"],
+                   help="rank by meaning too, through your embedding command: fused with the word ranking "
+                        "(fuse, the default) or alone (meaning) (IIN-76)")
     a = p.parse_args()
-    global AGENT_PREFS, CACHE, MODEL
-    AGENT_PREFS, CACHE, MODEL = a.agent_prefs, a.cache, a.model
+    global AGENT_PREFS, CACHE, MODEL, SEMANTIC
+    AGENT_PREFS, CACHE, MODEL, SEMANTIC = a.agent_prefs, a.cache, a.model, a.semantic
+    if SEMANTIC and not bb.embed_cmd():
+        p.error("--semantic needs an embedding command: set BRAINBRIDGE_EMBED_CMD (see README)")
     data = choose(a.data, a.sample, a.type)
     if a.stage == "retrieval":
         cmd_retrieval(data, a.out)
