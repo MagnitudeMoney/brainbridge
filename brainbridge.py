@@ -206,6 +206,11 @@ TELEMETRY_EVENTS = ("saved", "recalled", "wake", "mindmeld", "transport", "padlo
 # Where events go once on: a collector URL. Empty means nowhere.
 TELEMETRY_URL = os.environ.get("BRAINBRIDGE_TELEMETRY_URL", "")
 TELEMETRY_BATCH, TELEMETRY_EVERY = 20, 3600     # send when this many wait, or after this many seconds
+# The collector's limits (MagnitudeWeb lib/brainbridgeTally.ts): it reads at most
+# TALLY_MAX_EVENTS (200) events of a body and refuses one over 64KB with a 413. One
+# POST never carries more than either, so nothing past the cap is marked sent unread
+# and a big backlog drains a POST at a time instead of being refused forever (IIN-120).
+TELEMETRY_MAX_EVENTS, TELEMETRY_MAX_BYTES = 200, 60 * 1024
 TELEMETRY_LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,47}")     # client and model names, nothing freer
 
 
@@ -256,7 +261,9 @@ def telemetry_event(event: str, kind: str | None = None, client: str | None = No
 
 def telemetry_send(force: bool = False) -> str:
     """Send what the local log holds and the collector has not had. Batched, so a
-    command is not slowed; a failure keeps the events for next time."""
+    command is not slowed; a failure keeps the events for next time. One POST per
+    call, within the collector's limits; force (`telemetry send`) posts until the
+    backlog is empty or a POST fails."""
     import time
     import urllib.request
     conf = telemetry_conf()
@@ -268,24 +275,55 @@ def telemetry_send(force: bool = False) -> str:
         log = TELEMETRY_LOG.read_text().splitlines()
     except OSError:
         log = []
-    pending = log[conf.get("sent", 0):]
-    if not pending:
+    sent = min(conf.get("sent", 0), len(log))
+    if sent == len(log):
         return "nothing waiting"
-    if not force and len(pending) < TELEMETRY_BATCH and time.time() - conf.get("sent_at", 0) < TELEMETRY_EVERY:
-        return f"{len(pending)} waiting"
-    body = ("[" + ",".join(pending) + "]").encode()
-    req = urllib.request.Request(TELEMETRY_URL, data=body, method="POST", headers={"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=3) as r:
-            reply = json.loads(r.read() or b"{}")
-    except Exception as err:                       # offline, slow or refused: try again next time
-        return f"not sent ({type(err).__name__}); {len(pending)} kept for next time"
-    conf.update(sent=len(log), sent_at=time.time())
-    try:
-        TELEMETRY_CONF.write_text(json.dumps(conf))
-    except OSError:
-        pass
-    return f"sent {reply.get('stored', len(pending))} event(s)"
+    if not force and len(log) - sent < TELEMETRY_BATCH and time.time() - conf.get("sent_at", 0) < TELEMETRY_EVERY:
+        return f"{len(log) - sent} waiting"
+    stored = posts = 0
+    while sent < len(log):
+        # The next chunk: at most TELEMETRY_MAX_EVENTS lines and TELEMETRY_MAX_BYTES of body.
+        # A line that is not a JSON object is passed over (and counted as sent), since one
+        # bad line would otherwise make every body unparseable and wedge the backlog.
+        chunk, size, end = [], 2, sent
+        while end < len(log) and len(chunk) < TELEMETRY_MAX_EVENTS:
+            line = log[end]
+            try:
+                ok = isinstance(json.loads(line), dict)
+            except ValueError:
+                ok = False
+            if ok and size + len(line.encode()) + 1 > TELEMETRY_MAX_BYTES:
+                break
+            if ok:
+                chunk.append(line)
+                size += len(line.encode()) + 1
+            end += 1
+        if end == sent:                             # one line alone is over the byte cap: pass it over
+            end += 1
+        if chunk:
+            body = ("[" + ",".join(chunk) + "]").encode()
+            req = urllib.request.Request(TELEMETRY_URL, data=body, method="POST",
+                                         headers={"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=3) as r:
+                    reply = json.loads(r.read() or b"{}")
+            except Exception as err:               # offline, slow or refused: try again next time
+                done = f"sent {stored} event(s); " if posts else ""
+                return f"{done}not sent ({type(err).__name__}); {len(log) - sent} kept for next time"
+            posts += 1
+            stored += reply.get("stored", len(chunk)) if isinstance(reply, dict) else len(chunk)
+        # Advance by what this POST carried, not by `stored`: the collector drops invalid
+        # events from its count, and re-sending those would never drain them.
+        sent = end
+        conf.update(sent=sent, sent_at=time.time())
+        try:
+            TELEMETRY_CONF.write_text(json.dumps(conf))
+        except OSError:
+            pass
+        if not force:
+            break
+    left = len(log) - sent
+    return f"sent {stored} event(s)" + (f"; {left} waiting for the next send" if left else "")
 
 
 def telemetry_show() -> str:
