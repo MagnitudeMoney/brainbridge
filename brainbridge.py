@@ -854,8 +854,24 @@ def require(reader: str, owner: str, scope: str) -> None:
 
 # ── git: every write goes through the data worktree ─────────────────────────
 
+def fallback_identity(cwd: Path) -> list[str]:
+    """What git needs to commit on a machine where nobody has set a name and
+    email yet: a new Mac has neither, and a first save must not fail on it.
+    Fills in only what is missing, for this one command; git's config is untouched."""
+    def has(*q: str) -> bool:
+        r = subprocess.run(["git", "-C", str(cwd), *q], capture_output=True, text=True)
+        return r.returncode == 0 and bool(r.stdout.strip())
+
+    if has("var", "GIT_COMMITTER_IDENT") and has("var", "GIT_AUTHOR_IDENT"):
+        return []
+    out = [] if has("config", "user.name") else ["-c", f"user.name={ACTING or 'brainbridge'}"]
+    return out + ([] if has("config", "user.email") else ["-c", "user.email=brainbridge@localhost"])
+
+
 def git(*args: str, cwd: Path | None = None, check: bool = True) -> subprocess.CompletedProcess:
-    r = subprocess.run(["git", "-C", str(cwd or WORKTREE), *args], capture_output=True, text=True)
+    where = cwd or WORKTREE
+    who = fallback_identity(where) if "commit" in args or args[0] == "rebase" else []
+    r = subprocess.run(["git", "-C", str(where), *who, *args], capture_output=True, text=True)
     if check and r.returncode:
         raise BridgeError(f"git {args[0]} failed: {(r.stderr or r.stdout).strip()[:300]}")
     return r
@@ -3466,16 +3482,52 @@ def install_command(dirs: tuple[Path, ...] | None = None) -> str:
     """Put a `brainbridge` command on PATH, so examples that say
     `brainbridge save …` run on a machine with only this file."""
     path = os.environ.get("PATH", "").split(os.pathsep)
-    for d in dirs or (Path.home() / ".local" / "bin", Path("/opt/homebrew/bin"), Path("/usr/local/bin")):
-        if str(d) in path and d.is_dir() and os.access(d, os.W_OK):
-            shim = d / "brainbridge"
-            body = f'#!/bin/sh\nexec /usr/bin/python3 "{stable_path()}" "$@"\n'
-            if shim.exists() and shim.read_text() == body:
-                return f"already installed: {shim}"
-            shim.write_text(body)
-            shim.chmod(0o755)
-            return f"installed {shim}"
-    raise BridgeError("no writable directory on PATH; add ~/.local/bin to PATH and run this again")
+    own = Path.home() / ".local" / "bin"
+    d = next((d for d in dirs or (own, Path("/opt/homebrew/bin"), Path("/usr/local/bin"))
+              if str(d) in path and d.is_dir() and os.access(d, os.W_OK)), None)
+    if d is None:
+        if dirs:
+            raise BridgeError("no writable directory on PATH")
+        d = own                # a new Mac has no writable directory on PATH: make the usual one
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except OSError as err:
+            raise BridgeError(f"could not create {d}: {err}")
+    shim = d / "brainbridge"
+    py = "/usr/bin/python3" if Path("/usr/bin/python3").exists() else "python3"
+    body = f'#!/bin/sh\nexec {py} "{stable_path()}" "$@"\n'
+    if shim.exists() and shim.read_text() == body:
+        return f"already installed: {shim}"
+    try:
+        shim.write_text(body)
+        shim.chmod(0o755)
+    except OSError as err:
+        raise BridgeError(f"could not write {shim}: {err}")
+    return f"installed {shim}"
+
+
+PATH_LINE = 'export PATH="$HOME/.local/bin:$PATH"'
+
+
+def shell_profile() -> Path | None:
+    """The file this person's shell reads in every new terminal, when it is one
+    PATH_LINE is right for."""
+    shell = Path(os.environ.get("SHELL", "")).name
+    if shell == "zsh":
+        return Path(os.environ.get("ZDOTDIR") or Path.home()) / ".zshrc"
+    if shell == "bash":
+        return Path.home() / (".bash_profile" if sys.platform == "darwin" else ".bashrc")
+    return None
+
+
+def add_to_path(profile: Path) -> str:
+    before = profile.read_text() if profile.exists() else ""
+    if PATH_LINE in before:
+        return f"already in {profile}"
+    with profile.open("a") as fh:
+        fh.write(("\n" if before and not before.endswith("\n") else "")
+                 + f"\n# added by brainbridge setup\n{PATH_LINE}\n")
+    return f"added to {profile}"
 
 
 # ── setup: one command from a fresh clone to a working brain ────────────────
@@ -3530,7 +3582,9 @@ def setup(handle: str | None = None, yes: bool = False, interactive: bool | None
     """From a fresh clone to a working brain, one step at a time. Safe to run
     again: a step already done says so and moves on. Shows what it will write
     before writing anything outside BrainBridge's own folders."""
+    import shutil
     interactive = sys.stdin.isatty() if interactive is None else interactive
+    run_as = "brainbridge"        # what the closing examples say to type: it must work in this terminal
 
     def ask(q: str, default: str = "") -> str:
         if not interactive:
@@ -3555,7 +3609,8 @@ def setup(handle: str | None = None, yes: bool = False, interactive: bool | None
         if h and HANDLE.fullmatch(h):
             break
         if not interactive:
-            say("   a handle is needed: run `brainbridge setup --handle your.name`")
+            say("   a handle is needed. Pick one (lowercase words joined by dots) and run:\n"
+                f"   python3 \"{stable_path()}\" setup --handle your.name")
             return 1
         say("   a handle is lowercase words joined by dots, such as maria.agent")
         have = None
@@ -3565,7 +3620,19 @@ def setup(handle: str | None = None, yes: bool = False, interactive: bool | None
         say("\n3. The `brainbridge` command")
         try:
             say(f"   {install_command()}")
-        except BridgeError as err:
+            if not shutil.which("brainbridge"):
+                run_as = str(Path.home() / ".local" / "bin" / "brainbridge")
+                profile = shell_profile()
+                say(f"   {Path(run_as).parent} is not on your PATH yet. The line that adds it:\n   {PATH_LINE}")
+                if profile and PATH_LINE in (profile.read_text() if profile.exists() else ""):
+                    say(f"   already in {profile}; a new terminal will find `brainbridge`")
+                elif profile and interactive and ask(f"Add that line to {profile}? yes or no",
+                                                     "yes").lower() in ("y", "yes"):
+                    say(f"   {add_to_path(profile)}; a new terminal will find `brainbridge`")
+                else:
+                    say("   add it to your shell's profile, or use the full path")
+        except (BridgeError, OSError) as err:
+            run_as = f'python3 "{stable_path()}"'
             say(f"   not installed: {err}")
 
     say("\n4. Your signing key (PadLock)")
@@ -3614,9 +3681,9 @@ def setup(handle: str | None = None, yes: bool = False, interactive: bool | None
             say("   left off")
 
     say(f"\nDone. You are {h}. Try:\n"
-        f"   brainbridge save --kind decision --source \"you, {now().date()}\" \"what you decided\"\n"
-        "   brainbridge recall decided\n"
-        "   brainbridge wake")
+        f"   {run_as} save --kind fact --source \"you, {now().date()}\" \"something worth remembering\"\n"
+        f"   {run_as} recall remembering\n"
+        f"   {run_as} wake")
     return 0
 
 
@@ -3731,6 +3798,23 @@ def setup_selftest(ok) -> None:
         ok("setup: no handle and no person to ask stops with the fix",
            (CONFIG_FILE.unlink() or True) and setup(interactive=False, clients=[], install=False, push=False,
                                                      say=bad.append) == 1 and "--handle" in "\n".join(bad))
+        # A new Mac: no git name or email, and no writable directory on PATH.
+        # A real run in an empty home, with git told not to guess an identity.
+        home = tmp / "newcomer"
+        home.mkdir()
+        env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "SHELL": "/bin/zsh", "GIT_CONFIG_NOSYSTEM": "1",
+               "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.useConfigOnly", "GIT_CONFIG_VALUE_0": "true"}
+        me = str(Path(__file__).resolve())
+        r = subprocess.run([sys.executable, me, "setup", "--handle", "new.comer"], env=env, cwd=home,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        shim = home / ".local" / "bin" / "brainbridge"
+        ok("setup: a new Mac with no git name or email still ends with a saved, signed first memory",
+           r.returncode == 0 and "recall finds it: yes" in r.stdout and "skipped" not in r.stdout)
+        ok("setup: with no writable directory on PATH the command goes in ~/.local/bin, and the examples name it",
+           os.access(shim, os.X_OK) and PATH_LINE in r.stdout and f"{shim} recall" in r.stdout)
+        ok("setup: an agent's run never edits the shell's profile", not (home / ".zshrc").exists())
+        r = subprocess.run([str(shim), "recall", "set up"], env=env, cwd=home, capture_output=True, text=True)
+        ok("setup: the command it installed recalls that memory", r.returncode == 0 and "was set up" in r.stdout)
     finally:
         CONFIG_FILE, KEYS_DIR = saved_conf, saved_keys
         if saved_env is not None:
@@ -3899,6 +3983,27 @@ def connect_plan(client: str, who: str, home: Path | None = None) -> tuple[Path,
     return path, before, json.dumps(data, indent=2) + "\n", json.dumps({"mcpServers": {MCP_NAME: entry}}, indent=2)
 
 
+def claude_tools(who: str, snippet: str) -> str:
+    """Add the MCP tools to Claude Code with its own command. The hooks load a
+    brain; without the tools an agent is told to use brain_save and has none."""
+    import shutil
+    by_hand = f"For the tools as well: {snippet}"
+    if not shutil.which("claude"):
+        return by_hand
+    spec = mcp_server_spec(who)
+    try:
+        if subprocess.run(["claude", "mcp", "get", MCP_NAME], capture_output=True, timeout=60).returncode == 0:
+            return f"the {MCP_NAME} tools were already there; left as they are"
+        r = subprocess.run(["claude", "mcp", "add", MCP_NAME, "--scope", "user",
+                            *(x for k, v in spec["env"].items() for x in ("-e", f"{k}={v}")),
+                            "--", spec["command"], *spec["args"]], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return by_hand
+    if r.returncode:
+        return f"the tools were not added ({(r.stderr or r.stdout).strip()[:200]}). {by_hand}"
+    return f"added the {MCP_NAME} tools. Open a new Claude Code session to use them"
+
+
 def connect(client: str, who: str, yes: bool = False, home: Path | None = None) -> str:
     """Wire `who` into one maker's CLI. Without yes, says what it would write."""
     path, before, after, snippet = connect_plan(client, who, home)
@@ -3906,10 +4011,11 @@ def connect(client: str, who: str, yes: bool = False, home: Path | None = None) 
         return f"{client}: already connected as {who} in {path}"
     if client == "claude":
         if not yes:
-            return (f"claude: would add the SessionStart and PostToolUse hooks to {path} (install-autoload). "
-                    f"Nothing written. Run again with --yes.\nFor the tools as well: {snippet}")
+            return (f"claude: would add the SessionStart and PostToolUse hooks to {path} (install-autoload), "
+                    f"and the tools, with:\n{snippet}\nNothing written. Run again with --yes.")
         path.parent.mkdir(parents=True, exist_ok=True)
-        return f"claude: {install_autoload(path)}\nFor the tools as well: {snippet}"
+        done = f"claude: {install_autoload(path)}\n"
+        return done + (claude_tools(who, snippet) if home is None else f"For the tools as well: {snippet}")
     if not yes:
         return (f"{client}: would {'add to' if before is not None else 'create'} {path}:\n\n{snippet.rstrip()}"
                 "\n\nNothing written. Run again with --yes; every other entry in that file is kept.")
