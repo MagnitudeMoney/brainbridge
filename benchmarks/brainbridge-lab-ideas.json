@@ -1,0 +1,156 @@
+{
+ "about": "Ideas about how brains remember, triaged. A lane says what a test needs, not how good the idea is. Only 'testable now' ideas have a signal in brainbridge-lab.py.",
+ "ideas": [
+  {
+   "name": "Activation",
+   "lane": "testable now",
+   "idea": "A memory's readiness is the sum of its past uses, each fading as a power of time",
+   "evidence": "strong",
+   "source": "https://dyurovsky.github.io/learning-humans-machines/class/13-class/papers/anderson1991.pdf",
+   "prediction": "Weighting by past use and recency together finds the right memory more often than words alone",
+   "fails_if": "Recency or frequency alone does as well, or it holds in one brain only",
+   "signal": "activation"
+  },
+  {
+   "name": "Recency (control)",
+   "lane": "testable now",
+   "idea": "Newer memories first, and nothing else",
+   "evidence": "a control, not a theory",
+   "source": "the harness",
+   "prediction": "Loses to activation, if activation is more than recency",
+   "fails_if": "It wins",
+   "signal": "recency"
+  },
+  {
+   "name": "Frequency (control)",
+   "lane": "testable now",
+   "idea": "Most-used memories first, and nothing else",
+   "evidence": "a control, not a theory",
+   "source": "the harness",
+   "prediction": "Loses to activation, if activation is more than frequency",
+   "fails_if": "It wins",
+   "signal": "frequency"
+  },
+  {
+   "name": "Spreading activation",
+   "lane": "testable now",
+   "idea": "Waking one memory partly wakes those linked to it",
+   "evidence": "as a graph walk it helped a machine answer questions that need several pieces; the human evidence was not checked",
+   "source": "https://arxiv.org/abs/2405.14831",
+   "prediction": "Following links from the best word matches finds memories the words miss",
+   "fails_if": "The same links shuffled do as well",
+   "signal": "spreading"
+  },
+  {
+   "name": "Temporal context",
+   "lane": "testable now",
+   "idea": "Recalling something brings back what happened around it",
+   "evidence": "strong in list learning",
+   "source": "https://people.bu.edu/marc777/docs/HowardKahana02-JMP.pdf",
+   "prediction": "Memories saved within hours of the best matches are worth raising",
+   "fails_if": "The same signal shuffled does as well",
+   "signal": "contiguity"
+  },
+  {
+   "name": "Emotional salience",
+   "lane": "testable now",
+   "idea": "What was felt strongly is kept",
+   "evidence": "strong for arousal, up to a point",
+   "source": "https://pubmed.ncbi.nlm.nih.gov/15217324/",
+   "prediction": "What a person said with heat is what is needed later",
+   "fails_if": "Heat, read from words, picks nothing out",
+   "signal": "salience"
+  },
+  {
+   "name": "Surprise",
+   "lane": "testable now",
+   "idea": "Being wrong is what makes a memory stick",
+   "evidence": "promising, thinner than arousal",
+   "source": "https://nivlab.princeton.edu/wp-content/uploads/sites/938/2026/01/PIIS136466132300150X.pdf",
+   "prediction": "Corrections and lessons are needed more often than other memories",
+   "fails_if": "They are not",
+   "signal": "surprise"
+  },
+  {
+   "name": "Ask, don't imagine",
+   "lane": "needs a person",
+   "idea": "People understand each other by asking, not by picturing the other's point of view",
+   "evidence": "strong; imagining sometimes only raised confidence",
+   "source": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7001982",
+   "prediction": "A guess about someone that is shown and corrected ends up right more often than one the agent keeps to itself",
+   "fails_if": "Showing the guess changes nothing"
+  },
+  {
+   "name": "ephemeralEmpathy",
+   "lane": "needs a person",
+   "idea": "Hold presence, motivation, mood, attention and tone, and let them go when the session ends (Erik Kjell, 2026-12-22)",
+   "evidence": "untested",
+   "source": "Erik Kjell",
+   "prediction": "An agent that holds the five is corrected, stopped or repeated to less often",
+   "fails_if": "No fewer corrections across matched sessions"
+  },
+  {
+   "name": "Cued intentions",
+   "lane": "needs a person",
+   "idea": "'When X, do Y' is remembered better than 'do Y'",
+   "evidence": "medium effect in healthy adults (d about 0.45)",
+   "source": "https://research.polyu.edu.hk/en/publications/the-effect-of-implementation-intention-on-prospective-memory-a-sy/",
+   "prediction": "A lesson saved with its trigger is acted on more often than one without",
+   "fails_if": "Repeat mistakes are as common either way"
+  },
+  {
+   "name": "Four things at once",
+   "lane": "needs a build",
+   "idea": "Working memory holds about four chunks",
+   "evidence": "strong on a small limit; the number is argued",
+   "source": "https://pmc.ncbi.nlm.nih.gov/articles/PMC2864034",
+   "prediction": "Loading four memories at the start of a session serves better than loading the whole index",
+   "fails_if": "Answers get worse. A model is not a person and may well hold more"
+  },
+  {
+   "name": "Sleep",
+   "lane": "needs a build",
+   "idea": "Rest replays weakly held memories and firms them up",
+   "evidence": "small human studies; reward pulls the other way",
+   "source": "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC6156217/",
+   "prediction": "A nightly pass over memories that are matched but never used, merging or retiring them, raises recall",
+   "fails_if": "Recall is no better than after retiring the same number at random"
+  },
+  {
+   "name": "Keeping likes apart",
+   "lane": "needs a build",
+   "idea": "Similar memories are stored so they don't blur",
+   "evidence": "supported and disputed in humans",
+   "source": "https://pmc.ncbi.nlm.nih.gov/articles/PMC8725200",
+   "prediction": "Saving what differs from the nearest neighbour lowers wrong recall between near-twins",
+   "fails_if": "Near-twins are confused as often"
+  },
+  {
+   "name": "Recall reopens a memory",
+   "lane": "set aside",
+   "idea": "A recalled memory can be rewritten before it settles again",
+   "evidence": "contested: failed replications in humans",
+   "source": "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC8831535/",
+   "prediction": "None we could tell apart from asking 'is this still true?' on recall, which needs no brain to justify it",
+   "fails_if": "Not run"
+  },
+  {
+   "name": "A global workspace",
+   "lane": "set aside",
+   "idea": "Consciousness is one broadcast that every process sees",
+   "evidence": "contested: a 2025 adversarial test challenged its key claims",
+   "source": "https://pubmed.ncbi.nlm.nih.gov/40307561/",
+   "prediction": "None here that could fail",
+   "fails_if": "Not run"
+  },
+  {
+   "name": "Mood brings back its own",
+   "lane": "set aside",
+   "idea": "A mood recalls memories made in the same mood",
+   "evidence": "not checked",
+   "source": "not read",
+   "prediction": "Not run: it needs a person's moods kept on file, and ephemeralEmpathy exists so that they are not",
+   "fails_if": "Not run"
+  }
+ ]
+}
