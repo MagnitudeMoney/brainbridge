@@ -19,6 +19,7 @@ Results and measurements: [docs/brainbridge-longmemeval-results.md](brainbridge-
 | v0.1.1 | `brainbridge setup`, and `curl -fsSL https://brainbridge.sh/install \| sh`, pinned to a verified commit | #7 |
 | v0.1.2 | A recall index beside the log: SQLite FTS5 trigram, each entry's current state, and PadLock marks checked once. It gives the same answers as the scan (640 queries on 40 brains, 0 differences). Recall goes from 1.33 s to 88 ms at 100,000 entries | #9, #10 |
 | v0.1.3 | Session start reads the index: wake on 300 signed entries went from 1.95 s to 3 ms, with byte-identical output. Fix: any change to the log rebuilds the index, so a cached "signed" can't outlive an edit | #11 |
+| Unreleased | BrainBridge Lab: ideas about how brains remember, each run against its own placebo. Run 1 changed nothing in BrainBridge, and says why | [brainbridge-lab.md](brainbridge-lab.md) |
 
 ## Next
 
