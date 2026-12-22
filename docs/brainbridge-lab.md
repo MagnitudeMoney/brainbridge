@@ -10,6 +10,8 @@ python3 benchmarks/brainbridge-lab.py run --as your.handle  # on the brains you 
 python3 benchmarks/brainbridge-lab.py selftest              # on made-up brains where the truth is known
 ```
 
+`run` uses the whole new memory as the cue. Add `--cue said` for the harder one, only the words a person was quoted as saying. Run 1 below reports both.
+
 ## How an idea is judged
 
 1. **The moments.** When someone saves a memory, they often link an older one or replace it. That marks which older memory belonged in mind.
@@ -37,7 +39,7 @@ With the whole new memory as the cue (146 moments), **nothing was kept**, includ
 ## What it means
 
 - **Nothing in BrainBridge changes because of this run.** The two Keeps rest mostly on one brain with 103 of the 138 moments, and they disappear with the other cue. They're leads.
-- **The best-looking result was wrong.** Activation, the best-supported idea here, took the right memory from 38% to 52%. Then we looked brain by brain. One author links the same few memories whatever the subject. In the next brain, the same idea made recall worse.
+- **The best-looking result was wrong.** Activation, the best-supported idea here, took the right memory from 38% to 52%. Then we looked brain by brain. Most of the gain came from one, whose author links the same few memories whatever the subject. In the next brain, the same idea made recall worse. A third, with fewer than 20 moments, gained.
 - **Recency was a mirage.** Before the last day was hidden, "newer first" won. Agents link what they wrote minutes ago.
 - **Heat did nothing.** Reading strong feeling from capital letters and hard words picked out no better memories. That tests our crude reading of it, not the science of emotion and memory.
 

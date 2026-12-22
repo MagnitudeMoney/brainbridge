@@ -64,6 +64,7 @@ def load_brainbridge():
     return module
 
 
+# Common words, and the few that turn up in nearly every entry of the brains run 1 read, a name among them.
 STOP = frozenset("""a an and are as at be been but by can could did do does for from had has have he her his how i if in into is it
 its me my no not of on or our she so than that the their them then there these they this to was we were what when where which who
 why will with would you your erik agent session source saved why how apply""".split())
