@@ -388,13 +388,19 @@ def score(dirs: list) -> list:
 def grok_env() -> dict:
     keep = {k: v for k, v in os.environ.items() if k in ("PATH", "TERM", "LANG", "TMPDIR", "USER", "SHELL")}
     (GROK_HOME / "home").mkdir(parents=True, exist_ok=True)
-    return {**keep, "HOME": str(GROK_HOME / "home"), "GROK_HOME": str(GROK_HOME), "GROK_MANAGED_MCPS_ENABLED": "0",
+    off = [f"GROK_{v}_{x}_ENABLED" for v in ("CLAUDE", "CURSOR") for x in ("SKILLS", "RULES", "AGENTS", "MCPS", "HOOKS")]
+    off += ["GROK_MANAGED_MCPS_ENABLED", "GROK_MANAGED_MCP_GATEWAY_TOOLS_ENABLED", "GROK_MEMORY", "GROK_TELEMETRY_TRACE_UPLOAD"]
+    return {**keep, **{k: "0" for k in off}, "HOME": str(GROK_HOME / "home"), "GROK_HOME": str(GROK_HOME),
             "GROK_DISABLE_AUTOUPDATER": "1"}
 
 
 def grok(*a: str, timeout: int = 60, show: bool = False) -> subprocess.CompletedProcess:
-    cwd = GROK_HOME / "empty"
-    cwd.mkdir(parents=True, exist_ok=True)
+    # Outside every repository: Grok reads settings and rules from the repository around its folder, and a
+    # home folder can be one.
+    cwd = Path(tempfile.gettempdir()).resolve() / "hand-off-grok-empty"
+    cwd.mkdir(exist_ok=True)
+    if any(cwd.iterdir()) or any((x / ".git").exists() for x in cwd.parents):
+        sys.exit(f"{cwd} must be empty and outside every repository")
     return subprocess.run([GROK, *a], cwd=cwd, env=grok_env(), text=True, timeout=timeout, capture_output=not show,
                           stdin=None if show else subprocess.DEVNULL)
 
@@ -403,9 +409,13 @@ def grok_alone(servers: set) -> str:
     """Empty when Grok sees only the servers named; else what else it sees. A plain grok would load the
     memory, hooks and connectors a person has set up for their other agents."""
     d, doc = (json.loads(grok(*x, "--json").stdout) for x in (("inspect",), ("mcp", "doctor")))
-    seen = {s["name"] for s in d["mcpServers"]} | {s["name"] for s in doc["servers"]}
-    more = [k for k in ("hooks", "plugins", "projectInstructions") if d.get(k)]
-    more += [str(x["path"]) for x in doc["sources"] if x.get("path") == "grok.com" and (x.get("status") or {}).get("server_count")]
+    seen = {x["name"] for x in d["mcpServers"]} | {x["name"] for x in doc["servers"]}
+    more = [k for k in ("hooks", "plugins", "skills", "projectInstructions", "lspServers") if d.get(k)]
+    more += [x["path"] for x in d["configSources"]["layers"] if Path(x["path"]) != GROK_HOME / "config.toml"]
+    more += [f"agent {x['name']}" for x in d["agents"] if x["source"]["type"] != "builtin"]
+    more += [f"{x['vendor']} {x['surface']}" for x in d["externalCompat"]["cells"]
+             if x["enabled"] is not False and x["surface"] != "sessions" and x["vendor"] != "codex"]
+    more += [str(x["path"]) for x in doc["sources"] if (x.get("status") or {}).get("server_count") and seen != servers]
     return "" if seen == servers and not more else f"servers {sorted(seen)}, {more}"
 
 
