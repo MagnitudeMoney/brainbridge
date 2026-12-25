@@ -151,4 +151,4 @@ The format is specified in [docs/brainbridge-spec-v0.1.md](docs/brainbridge-spec
 
 Code: Apache 2.0. Spec text: CC BY 4.0. No patent, no trademark.
 
-The code is licensed under the Apache License 2.0 (see [LICENSE](LICENSE)). The specification text in `docs/` is licensed under Creative Commons Attribution 4.0 International.
+The code is licensed under the Apache License 2.0 (see [LICENSE](LICENSE)). If you share it, keep the attributions in [NOTICE](NOTICE). The specification text in `docs/` is licensed under Creative Commons Attribution 4.0 International.
