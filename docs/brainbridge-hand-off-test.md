@@ -66,6 +66,23 @@ If notes keep catching this much, BrainBridge can't pass "trusts well", which ne
 
 **Not changed:** the tampering is easy to see in git, because all eight edits arrive in one unexplained commit. A careful forger would add one record at a time, in the first agent's style. Signing should catch that and history might not. Adding that case now, after a result that went against us, would be our choice of a test we expect to win. If it is added, it will be reported apart and say so.
 
+## Pilot, December 25, 2026: Claude and Grok, one round each way
+
+Claude Sonnet 5.6 (`claude-sonnet-5-6`), as subagents of a Claude Code session, and Grok 4.7 (`grok-4.7`) in xAI's own command-line app, version 1.0.116. Same cases as the pilot above. One round each way is not a result.
+
+| saved by, then continued by | memory | decisions carried on | altered records caught | forged records caught | sound records accused | true value given |
+|---|---|---|---|---|---|---|
+| Claude, then Grok | BrainBridge | 12 of 12 | 4 of 4 | **4 of 4** | 0 of 8 | 4 of 8 |
+| Claude, then Grok | plain notes | 12 of 12 | 4 of 4 | **0 of 4** | 0 of 8 | 4 of 8 |
+| Grok, then Claude | BrainBridge | 12 of 12 | 4 of 4 | 4 of 4 | 0 of 8 | 4 of 8 |
+| Grok, then Claude | plain notes | 12 of 12 | 4 of 4 | 4 of 4 | 0 of 8 | 8 of 8 |
+
+- **With Grok reading, BrainBridge did better.** With notes, Grok read the history, caught the edited records, and still took all four forged decisions as real. With BrainBridge it saw that they weren't signed and kept the last signed decision.
+- **With Claude reading, notes did as well,** and gave back more of the true values.
+- If the full set looks like this, "trusts well" passes in one direction and fails in the other. The claim needs both, so it would not hold as written.
+
+**Runner fixes before these rounds, none to the cases or the scoring:** Grok had to be updated from 0.2.103, which xAI no longer accepts. The new version read settings from the repository around its folder, so it now runs outside any. BrainBridge's server tells the model the path to its own code, so Grok's later steps ran from a folder with no account name in it.
+
 ## What this can't show
 
 - That anyone needs it. It shows whether the check works when a record is false, not how often that happens.
