@@ -2,6 +2,8 @@
 
 Written on December 25, 2026, before any memory system was run on it. If a rule changes after a run, the change and the reason go here, and every system runs again.
 
+The [hand-off test](brainbridge-hand-off-test.md), about agents from different companies, runs first. This one asks the same questions of one agent's own memory, on a larger scale.
+
 BrainBridge is meant to remember decisions: what was decided, who decided it, why, and what it replaced. The public benchmarks we know don't score that, so this one does. It is built so BrainBridge can lose.
 
 - Code: [`benchmarks/brainbridge-who-decided.py`](../benchmarks/brainbridge-who-decided.py). It writes the stories and the questions, and scores the answers.

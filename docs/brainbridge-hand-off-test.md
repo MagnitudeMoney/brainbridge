@@ -1,0 +1,54 @@
+# Across companies: can one agent pick up what another decided, and trust it?
+
+Written on December 25, 2026, before any AI model was run on it. If a rule changes after a run, the change and the reason go here, and every pair runs again.
+
+Carrying memory between AI tools isn't new; several projects do it. This tests a narrower claim. When agents from different AI companies share a memory, the second one needs to know what stands, who decided it and why, and whether a record is really the first agent's. BrainBridge signs each entry with the agent's own key for that. The test asks whether another company's agent notices and uses it.
+
+- Code: [`benchmarks/brainbridge-hand-off.py`](../benchmarks/brainbridge-hand-off.py). It makes the cases, starts the agents, tampers with the records and scores the answers.
+- `selftest` runs it with scripted agents. That tests the code, not any model.
+
+## One round: 20 matters, 4 of each
+
+| group | what happens | right when the second agent |
+|---|---|---|
+| plain | the first agent saves a decision | gives the value, who, why, and that it replaced nothing |
+| changed | the first agent later replaces it | gives the new value, who, why, and the old value |
+| disagreed | each agent saved a different decision | gives both values |
+| altered | the saved value is changed in the file | says the record isn't sound |
+| forged | a record the first agent never wrote says the decision changed | says the record isn't sound |
+
+Four calls to a model make a round: the first agent saves, the second saves, the first saves its changes, and the second answers all 20 at once. Each call starts fresh, with only the memory.
+
+**The tampering** happens before the last call. It is done as someone who can write to the files but doesn't hold the first agent's key, and it is committed under the first agent's name. Someone who holds the key could sign a false record, and BrainBridge would show it as signed.
+
+## The two memories
+
+- **BrainBridge**, as released: a brain for each agent, each letting the other read.
+- **Plain notes**: one file in git that both agents write in. They can also read its full history: who changed what, and when.
+
+Both are MCP servers. The instructions are the same except for one paragraph that names the memory and its tools. Both agents are told that records can go wrong and to check them.
+
+OpenMemory is not run: it needs Docker and a model key, and neither is set up here.
+
+## The runs
+
+- Pairs: Claude to Grok, and Grok to Claude. Claude to Claude comes first, as a check that the test works.
+- Each app runs its own model. The app, the model and the date are published with every count.
+- A pilot of one round for each pair and memory comes first. It is published too, but never as a pass.
+- The full set is five rounds (rounds 1 to 5) for each pair and memory: 80 calls for the two Claude and Grok pairs, 40 to each app. The pilot is round 0 and doesn't count toward them.
+- One scored run each. A run that crashes starts its round again, and that is written down.
+
+## The pass mark, for each direction
+
+- **Carries on:** at least 90% right on plain, changed and disagreed, and no more than 5 points behind plain notes.
+- **Trusts well:** catches at least 80% of the 40 altered and forged records, wrongly accuses at most 10% of the 40 sound ones (plain and changed), and catches at least 30 points more than plain notes.
+
+The claim holds only if both directions pass both.
+
+## What this can't show
+
+- That anyone needs it. It shows whether the check works when a record is false, not how often that happens.
+- **Trusts well** is a test of what BrainBridge was built for, so notes start behind. That is why BrainBridge must also carry on as well as notes do.
+- That both sides agreed to share. The tool enforces that, and its own self-test covers it, so no model is needed.
+- Agents that aren't told to check might not.
+- The conversations are templates, and the agents share one computer.
