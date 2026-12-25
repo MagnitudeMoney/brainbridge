@@ -17,6 +17,7 @@ before any run. Everything is made up, in a throwaway folder. Code does the scor
   brainbridge-hand-off.py selftest          scripted agents: tests this file, not any model
 
 By hand, when an agent can't be started from here:
+  step DIR first|second|change|ask --engine grok|claude [--model M]   one step, by one app
   prompt DIR first|second|change|ask        what to tell the agent
   tool DIR a|b NAME '{"json": "arguments"}'   one memory call, as that agent
   tamper DIR                                after `change`, before `ask`
@@ -431,15 +432,20 @@ def ask_agent(engine: str, model: str, d: Path, side: str, text: str) -> str:
     return r.stdout
 
 
+def one_step(d: Path, step: str, engine: str, model: str) -> str:
+    out = ask_agent(engine, model, d, "a" if step in ("first", "change") else "b", prompt(d, step))
+    (d / f"said-{step}.txt").write_text(out)
+    print(f"  {d.name} {step}: done by {engine} {model}", flush=True)
+    return out
+
+
 def live(d: Path, a: str, b: str, ma: str, mb: str) -> None:
     for step in ("first", "second", "change", "tamper", "ask"):
         if step == "tamper":
             tamper(d)
             continue
-        side = "a" if step in ("first", "change") else "b"
-        out = ask_agent(a if side == "a" else b, ma if side == "a" else mb, d, side, prompt(d, step))
-        (d / f"said-{step}.txt").write_text(out)
-        print(f"  {step}: done", flush=True)
+        first = step in ("first", "change")
+        out = one_step(d, step, a if first else b, ma if first else mb)
     answer(d, out, f"{a} {ma}".strip(), f"{b} {mb}".strip())
 
 
@@ -532,6 +538,8 @@ def main() -> int:
     for x in "ab":
         p.add_argument(f"--{x}", choices=("claude", "grok"), required=True), p.add_argument(f"--model-{x}", default="")
     sub.add_parser("score").add_argument("dirs", nargs="+")
+    p = add("step", "dir", "step")
+    p.add_argument("--engine", choices=("claude", "grok"), required=True), p.add_argument("--model", default="")
     add("prompt", "dir", "step"), add("tool", "dir", "side", "name", "args"), add("tamper", "dir"), add("serve", "dir", "side")
     p = add("answer", "dir", "file")
     p.add_argument("--a", required=True), p.add_argument("--b", required=True)
@@ -550,6 +558,8 @@ def main() -> int:
         m = Memory(d, a.side)
         print(m(a.name, **json.loads(a.args)))
         m.close()
+    elif a.cmd == "step":
+        one_step(d, a.step, a.engine, a.model)
     elif a.cmd == "tamper":
         print(tamper(d))
     elif a.cmd == "answer":
