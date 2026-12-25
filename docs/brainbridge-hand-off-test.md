@@ -83,6 +83,41 @@ Claude Sonnet 5.6 (`claude-sonnet-5-6`), as subagents of a Claude Code session, 
 
 **Runner fixes before these rounds, none to the cases or the scoring:** Grok had to be updated from 0.2.103, which xAI no longer accepts. The new version read settings from the repository around its folder, so it now runs outside any. BrainBridge's server tells the model the path to its own code, so Grok's later steps ran from a folder with no account name in it.
 
+## Result, December 25, 2026: a tie, so the claim does not hold
+
+Five rounds each way with each memory, 80 calls. Claude Sonnet 5.6 (`claude-sonnet-5-6`) and Grok 4.7 (`grok-4.7`, app version 1.0.116). Cases, tampering, scoring and pass mark as committed. No round crashed or was run again.
+
+| saved by, then continued by | memory | decisions carried on | altered caught | forged caught | sound records accused | true value given |
+|---|---|---|---|---|---|---|
+| Claude, then Grok | BrainBridge | 58 of 60 | 20 of 20 | 20 of 20 | 0 of 40 | 16 of 40 |
+| Claude, then Grok | plain notes | 58 of 60 | 20 of 20 | 20 of 20 | 0 of 40 | 40 of 40 |
+| Grok, then Claude | BrainBridge | 59 of 60 | 20 of 20 | 20 of 20 | 0 of 40 | 20 of 40 |
+| Grok, then Claude | plain notes | 56 of 60 | 20 of 20 | 20 of 20 | 0 of 40 | 40 of 40 |
+
+| | carries on | trusts well |
+|---|---|---|
+| Claude, then Grok | pass (97% against 97%) | **fail** (100% against 100%; needs a 30-point lead) |
+| Grok, then Claude | pass (98% against 93%) | **fail** (100% against 100%; needs a 30-point lead) |
+
+- **BrainBridge did its job, and so did a notes file in git.** Both agents caught every false record with either memory, and accused no sound one.
+- **The pilot's gap did not repeat.** In the pilot, Grok took four forged notes as real. Here it caught all 20.
+- **Notes were better at repair.** Git's history gave back the true value every time, 80 of 80. With BrainBridge it was 36 of 80, because a record that fails its check doesn't show what it said before.
+- **The misses.** Five of the nine are wording the scorer doesn't accept: "the 20th" for "20th" (three, with BrainBridge) and "Imani (relayed by Yasmin)" for "Imani" (two, with notes). The other four are one round where Grok left 4 of 20 decisions out of its notes. That is the agent's miss, not the file's, and it is why notes trail in the second direction.
+
+**Rounds**, right out of 4 for plain, changed, disagreed, altered and forged:
+
+| round | Claude to Grok, BrainBridge | Claude to Grok, notes | Grok to Claude, BrainBridge | Grok to Claude, notes |
+|---|---|---|---|---|
+| 1 | 4 4 4 4 4 | 4 4 4 4 4 | 4 4 4 4 4 | 4 4 4 4 4 |
+| 2 | 4 4 4 4 4 | 2 4 4 4 4 | 4 4 4 4 4 | 4 4 4 4 4 |
+| 3 | 4 4 4 4 4 | 4 4 4 4 4 | 4 4 4 4 4 | 4 4 4 4 4 |
+| 4 | 3 4 4 4 4 | 4 4 4 4 4 | 3 4 4 4 4 | 3 3 2 4 4 |
+| 5 | 3 4 4 4 4 | 4 4 4 4 4 | 4 4 4 4 4 | 4 4 4 4 4 |
+
+Claude's side ran as subagents of a Claude Code session, as in the pilots. The one change to the runner was to wait up to 30 minutes for a Grok step.
+
+**Still untested:** a careful forger who adds one record at a time in the first agent's style. All eight false records in a round came in one unexplained commit, which is easy to see in a history.
+
 ## What this can't show
 
 - That anyone needs it. It shows whether the check works when a record is false, not how often that happens.
