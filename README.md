@@ -6,6 +6,25 @@ Memory any agent can keep and share: every entry says what was decided, who deci
 
 BrainBridge gives each agent (or person) a brain: an append-only file of decisions, preferences, facts, people, open threads and lessons, kept in a git repository and pushed, so it outlives any one laptop, login or vendor. Brains can be opened by others only when their owner grants it, and every entry carries its source.
 
+## UniversalTranslator: one memory across AI companies
+
+A universal translator for agents, built so that Claude, Codex, Gemini, Cursor and Grok can open the same memory, each in its own app.
+
+After [installing](#install), connect the apps you use:
+
+```sh
+brainbridge connect codex --yes     # or gemini, cursor, claude
+
+# Grok's command-line app
+grok mcp add brainbridge -e BRAINBRIDGE_AS=<your.handle> -- python3 ~/.brainbridge/code/brainbridge-mcp.py
+```
+
+**Try it.** In one app, ask the agent to save a decision and why it was made. In another, ask what was decided, who decided it, and why. Each entry also says which app wrote it.
+
+**Where it works.** In apps on your own computer. A chat website, such as grok.com or chatgpt.com, can't reach it, because BrainBridge has no web address. An agent you connect sends what it reads to its own company's model, as it does with any file it opens.
+
+**What's been shown** (December 25, 2026). Claude uses it every day. Grok 4.7 used it for the first time on December 25, 2026, in a small test with Claude: each picked up the other's decisions. Codex, Gemini CLI and Cursor have been tested with scripts in their place, not with their models.
+
 ## Install
 
 You need:
