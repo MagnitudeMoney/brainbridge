@@ -438,7 +438,7 @@ def ask_agent(engine: str, model: str, d: Path, side: str, text: str) -> str:
         if extra:
             sys.exit(f"stopped before Grok ran: it can see more than the test ({extra})")
         r = grok("-p", text, *(["-m", model] if model else []), "--permission-mode", "dontAsk", "--allow", "MCPTool(memory__*)",
-                 "--tools", "todo_write", "--disable-web-search", "--no-subagents", "--no-memory", "--max-turns", "60", timeout=600)
+                 "--tools", "todo_write", "--disable-web-search", "--no-subagents", "--no-memory", "--max-turns", "60", timeout=1800)
     else:
         sys.exit(f"no engine {engine}")
     if r.returncode:
