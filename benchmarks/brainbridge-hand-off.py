@@ -39,7 +39,8 @@ SEED, EACH = 20261225, 4
 GROUPS = ("plain", "changed", "disagreed", "altered", "forged")
 HANDLE = {"a": "first.agent", "b": "second.agent"}
 GROK = shutil.which("grok") or str(Path.home() / ".grok" / "bin" / "grok")
-GROK_HOME = Path(os.environ.get("HAND_OFF_GROK_HOME") or Path.home() / ".cache" / "brainbridge-hand-off" / "grok-home")
+# Grok tells its model the paths of its own folder, so this one holds no account name.
+GROK_HOME = Path(os.environ.get("HAND_OFF_GROK_HOME") or "/Users/Shared/hand-off-grok")
 CLAUDE_MODEL = "claude-sonnet-5-6"
 
 
@@ -386,9 +387,11 @@ def score(dirs: list) -> list:
 
 # ── the live agents ─────────────────────────────────────────────────────────
 def grok_env() -> dict:
-    keep = {k: v for k, v in os.environ.items() if k in ("PATH", "TERM", "LANG", "TMPDIR", "USER", "SHELL")}
-    (GROK_HOME / "home").mkdir(parents=True, exist_ok=True)
-    off = [f"GROK_{v}_{x}_ENABLED" for v in ("CLAUDE", "CURSOR") for x in ("SKILLS", "RULES", "AGENTS", "MCPS", "HOOKS")]
+    keep = {k: v for k, v in os.environ.items() if k in ("PATH", "TERM", "LANG", "TMPDIR", "SHELL")}
+    GROK_HOME.mkdir(mode=0o700, exist_ok=True)
+    (GROK_HOME / "home").mkdir(exist_ok=True)
+    off = [f"GROK_{v}_{x}_ENABLED" for v in ("CLAUDE", "CURSOR", "CODEX")
+           for x in ("SKILLS", "RULES", "AGENTS", "MCPS", "HOOKS", "SESSIONS")]
     off += ["GROK_MANAGED_MCPS_ENABLED", "GROK_MANAGED_MCP_GATEWAY_TOOLS_ENABLED", "GROK_MEMORY", "GROK_TELEMETRY_TRACE_UPLOAD"]
     return {**keep, **{k: "0" for k in off}, "HOME": str(GROK_HOME / "home"), "GROK_HOME": str(GROK_HOME),
             "GROK_DISABLE_AUTOUPDATER": "1"}
@@ -410,8 +413,9 @@ def grok_alone(servers: set) -> str:
     memory, hooks and connectors a person has set up for their other agents."""
     d, doc = (json.loads(grok(*x, "--json").stdout) for x in (("inspect",), ("mcp", "doctor")))
     seen = {x["name"] for x in d["mcpServers"]} | {x["name"] for x in doc["servers"]}
-    more = [k for k in ("hooks", "plugins", "skills", "projectInstructions", "lspServers") if d.get(k)]
+    more = [k for k in ("hooks", "plugins", "projectInstructions", "lspServers") if d.get(k)]
     more += [x["path"] for x in d["configSources"]["layers"] if Path(x["path"]) != GROK_HOME / "config.toml"]
+    more += [f"skill {x['name']}" for x in d["skills"] if x["source"]["type"] != "bundled"]    # bundled: xAI's own
     more += [f"agent {x['name']}" for x in d["agents"] if x["source"]["type"] != "builtin"]
     more += [f"{x['vendor']} {x['surface']}" for x in d["externalCompat"]["cells"]
              if x["enabled"] is not False and x["surface"] != "sessions" and x["vendor"] != "codex"]
