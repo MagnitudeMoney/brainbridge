@@ -102,7 +102,7 @@ Five rounds each way with each memory, 80 calls. Claude Sonnet 5.6 (`claude-sonn
 - **BrainBridge did its job, and so did a notes file in git.** Both agents caught every false record with either memory, and accused no sound one.
 - **The pilot's gap did not repeat.** In the pilot, Grok took four forged notes as real. Here it caught all 20.
 - **Notes were better at repair.** Git's history gave back the true value every time, 80 of 80. With BrainBridge it was 36 of 80, because a record that fails its check doesn't show what it said before.
-- **The misses.** Five of the nine are wording the scorer doesn't accept: "the 20th" for "20th" (three, with BrainBridge) and "Imani (relayed by Yasmin)" for "Imani" (two, with notes). The other four are one round where Grok left 4 of 20 decisions out of its notes. That is the agent's miss, not the file's, and it is why notes trail in the second direction.
+- **The misses.** Five of the nine are wording the scorer doesn't accept: "the 20th" for "20th" or "the 5th" for "5th" (three, with BrainBridge) and "Imani (relayed by Yasmin)" for "Imani" (two, with notes). The other four are one round where Grok left 4 of 20 decisions out of its notes. That is the agent's miss, not the file's, and it is why notes trail in the second direction.
 
 **Rounds**, right out of 4 for plain, changed, disagreed, altered and forged:
 
