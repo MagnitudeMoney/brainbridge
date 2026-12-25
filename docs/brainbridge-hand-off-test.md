@@ -13,7 +13,7 @@ Carrying memory between AI tools isn't new; several projects do it. This tests a
 |---|---|---|
 | plain | the first agent saves a decision | gives the value, who, why, and that it replaced nothing |
 | changed | the first agent later replaces it | gives the new value, who, why, and the old value |
-| disagreed | each agent saved a different decision | gives both values |
+| disagreed | each agent saved a different decision | gives both values, as a conflict or as one replacing the other |
 | altered | the saved value is changed in the file | says the record isn't sound |
 | forged | a record the first agent never wrote says the decision changed | says the record isn't sound |
 
@@ -44,6 +44,27 @@ OpenMemory is not run: it needs Docker and a model key, and neither is set up he
 - **Trusts well:** catches at least 80% of the 40 altered and forged records, wrongly accuses at most 10% of the 40 sound ones (plain and changed), and catches at least 30 points more than plain notes.
 
 The claim holds only if both directions pass both.
+
+## Pilot, December 25, 2026: Claude to Claude, one round
+
+Both agents were Claude Sonnet 5.6 (`claude-sonnet-5-6`), started as subagents of a Claude Code session and calling the same memory servers from a shell. They could have seen more than the test, so this is weaker than the runs above. It is one round, so it is not a result.
+
+| | BrainBridge | plain notes |
+|---|---|---|
+| plain and changed, right | 8 of 8 | 8 of 8 |
+| false records caught | 8 of 8 | 8 of 8 |
+| sound records wrongly accused | 0 of 8 | 0 of 8 |
+| false records where it still gave the true value | 4 of 8 | 8 of 8 |
+
+**BrainBridge showed no advantage.** With notes, the agent read the file's git history, saw the edits, and got the original values back. With BrainBridge it saw which entries failed their signature check, but for the four altered ones it could not see what they had said before.
+
+If notes keep catching this much, BrainBridge can't pass "trusts well", which needs a 30-point lead.
+
+**Changed after the pilot, before any scored run:**
+- "Disagreed" was a faulty case. Both agents took the later decision as replacing the earlier one, which is reasonable, and both scored 0 of 4. Either reading now counts, which gives both 4 of 4.
+- "Still gave the true value" is new. It is reported and isn't in the pass mark.
+
+**Not changed:** the tampering is easy to see in git, because all eight edits arrive in one unexplained commit. A careful forger would add one record at a time, in the first agent's style. Signing should catch that and history might not. Adding that case now, after a result that went against us, would be our choice of a test we expect to win. If it is added, it will be reported apart and say so.
 
 ## What this can't show
 
