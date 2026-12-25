@@ -23,7 +23,7 @@ grok mcp add brainbridge -e BRAINBRIDGE_AS=<your.handle> -- python3 ~/.brainbrid
 
 **Where it works.** In apps on your own computer. A chat website, such as grok.com or chatgpt.com, can't reach it, because BrainBridge has no web address. An agent you connect sends what it reads to its own company's model, as it does with any file it opens.
 
-**What's been shown** (December 25, 2026). Claude uses it every day. Grok's app connects, but its model hasn't used it yet. Codex, Gemini CLI and Cursor have been tested with scripts in their place, not with their models.
+**What's been shown** (December 25, 2026). Claude uses it every day. Grok 4.7 used it for the first time on December 25, 2026, in a small test with Claude: each picked up the other's decisions. Codex, Gemini CLI and Cursor have been tested with scripts in their place, not with their models.
 
 ## Install
 
